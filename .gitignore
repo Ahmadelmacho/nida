@@ -1,0 +1,12 @@
+node_modules
+dist
+src-tauri/target
+android/.gradle
+android/build
+android/app/build
+android/local.properties
+android/.idea
+.unslop-anything
+*.log
+.DS_Store
+Thumbs.db

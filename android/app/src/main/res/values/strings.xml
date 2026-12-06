@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Nida</string>
+    <string name="widget_next_prayer_label">Nida next prayer</string>
+    <string name="widget_next_prayer_desc">A live countdown to the next prayer, with the progress since the last one.</string>
+    <string name="widget_daily_schedule_label">Nida prayer times</string>
+    <string name="widget_daily_schedule_desc">The five prayer times of the day, with a live countdown to the next one.</string>
+    <string name="widget_tracker_label">Nida prayer tracker</string>
+    <string name="widget_tracker_heading">Prayer Tracker</string>
+    <string name="widget_tracker_desc">Tap today\'s five prayers right on your home screen to mark them on time, late, or missed.</string>
+    <string name="widget_unavailable">Open Nida to see prayer times</string>
+</resources>

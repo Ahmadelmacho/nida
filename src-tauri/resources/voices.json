@@ -1,0 +1,252 @@
+[
+    {
+        "id":  "makkah_ali_mulla",
+        "name":  "Sheikh Ali Mulla, Masjid al-Haram",
+        "origin":  "Makkah",
+        "kind":  "regular",
+        "bundled":  true,
+        "filename":  "makkah_ali_mulla.mp3",
+        "url":  null,
+        "size_kb":  481
+    },
+    {
+        "id":  "makkah_fajr",
+        "name":  "Masjid al-Haram (Fajr)",
+        "origin":  "Makkah",
+        "kind":  "fajr",
+        "bundled":  true,
+        "filename":  "makkah_fajr.mp3",
+        "url":  null,
+        "size_kb":  439
+    },
+    {
+        "id":  "madinah_haram",
+        "name":  "Masjid an-Nabawi",
+        "origin":  "Madinah",
+        "kind":  "regular",
+        "bundled":  true,
+        "filename":  "madinah_haram.mp3",
+        "url":  null,
+        "size_kb":  464
+    },
+    {
+        "id":  "madinah_fajr",
+        "name":  "Masjid an-Nabawi (Fajr)",
+        "origin":  "Madinah",
+        "kind":  "fajr",
+        "bundled":  true,
+        "filename":  "madinah_fajr.mp3",
+        "url":  null,
+        "size_kb":  549
+    },
+    {
+        "id":  "mishary_alafasy",
+        "name":  "Mishary Rashid Alafasy",
+        "origin":  "Kuwait",
+        "kind":  "regular",
+        "bundled":  true,
+        "filename":  "mishary_alafasy.mp3",
+        "url":  null,
+        "size_kb":  1886
+    },
+    {
+        "id":  "mishary_fajr",
+        "name":  "Mishary Rashid Alafasy (Fajr)",
+        "origin":  "Kuwait",
+        "kind":  "fajr",
+        "bundled":  true,
+        "filename":  "mishary_fajr.mp3",
+        "url":  null,
+        "size_kb":  3034
+    },
+    {
+        "id":  "dua_after_adhan",
+        "name":  "Dua After Adhan",
+        "origin":  "Standard",
+        "kind":  "dua",
+        "bundled":  true,
+        "filename":  "dua_after_adhan.mp3",
+        "url":  null,
+        "size_kb":  476
+    },
+    {
+        "id":  "nasser_al_qatami",
+        "name":  "Nasser Al-Qatami",
+        "origin":  "Riyadh",
+        "kind":  "regular",
+        "bundled":  false,
+        "filename":  "nasser_al_qatami.mp3",
+        "url":  "https://archive.org/download/adhan.notifications/Nasser_al_Qatami_Adhan.mp3",
+        "size_kb":  1131
+    },
+    {
+        "id":  "al_aqsa",
+        "name":  "Masjid al-Aqsa",
+        "origin":  "Jerusalem",
+        "kind":  "regular",
+        "bundled":  false,
+        "filename":  "al_aqsa.mp3",
+        "url":  "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Adhan_Al_Aqsa_-_Jerusalem_(أذان_المسجد_الأقصى_-_القدس).mp3",
+        "size_kb":  300
+    },
+    {
+        "id":  "abdul_basit",
+        "name":  "Sheikh Abdul Basit Abdus Samad",
+        "origin":  "Cairo",
+        "kind":  "regular",
+        "bundled":  true,
+        "filename":  "abdul_basit.mp3",
+        "url":  null,
+        "size_kb":  478
+    },
+    {
+        "id":  "abdul_basit_fajr",
+        "name":  "Sheikh Abdul Basit (Fajr)",
+        "origin":  "Egypt",
+        "kind":  "fajr",
+        "bundled":  false,
+        "filename":  "abdul_basit_fajr.mp3",
+        "url":  "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Abdulbasit_Abdusamad_7_-_Fajr_Egypt_(عبد_الباسط_عبد_الصمد_-_فجر_مصر).mp3",
+        "size_kb":  3023
+    },
+    {
+        "id":  "muhammad_refaat",
+        "name":  "Sheikh Muhammad Refaat",
+        "origin":  "Egypt",
+        "kind":  "regular",
+        "bundled":  false,
+        "filename":  "muhammad_refaat.mp3",
+        "url":  "https://raw.githubusercontent.com/abodehq/Athan-MP3/master/Sounds/Athan%20Mohammad%20Ref3at.mp3",
+        "size_kb":  398
+    },
+    {
+        "id":  "al_minshawi",
+        "name":  "Sheikh Muhammad Siddiq Al-Minshawi",
+        "origin":  "Egypt",
+        "kind":  "regular",
+        "bundled":  false,
+        "filename":  "al_minshawi.mp3",
+        "url":  "https://raw.githubusercontent.com/abodehq/Athan-MP3/master/Sounds/Athan%20Mohammad%20Almenshawy.mp3",
+        "size_kb":  491
+    },
+    {
+        "id":  "ahmad_naina",
+        "name":  "Sheikh Ahmad Naina",
+        "origin":  "Egypt",
+        "kind":  "regular",
+        "bundled":  false,
+        "filename":  "ahmad_naina.mp3",
+        "url":  "https://raw.githubusercontent.com/abodehq/Athan-MP3/master/Sounds/Athan%20Ahmad%20Nuyne3.mp3",
+        "size_kb":  412
+    },
+    {
+        "id":  "majed_hamathani",
+        "name":  "Majed Al-Hamathani",
+        "origin":  "Saudi Arabia",
+        "kind":  "regular",
+        "bundled":  false,
+        "filename":  "majed_hamathani.mp3",
+        "url":  "https://archive.org/download/adhan.notifications/Majed_al_Hamathani_Adhan.mp3",
+        "size_kb":  1808
+    },
+    {
+        "id":  "ahmed_al_imadi",
+        "name":  "Ahmed Al-Imadi",
+        "origin":  "Qatar",
+        "kind":  "regular",
+        "bundled":  false,
+        "filename":  "ahmed_al_imadi.mp3",
+        "url":  "https://archive.org/download/adhan.notifications/Ahmed_al_Imadi_Adhan.mp3",
+        "size_kb":  2900
+    },
+    {
+        "id":  "mokhtar_slimane",
+        "name":  "Mokhtar Hadj Slimane",
+        "origin":  "Algeria",
+        "kind":  "regular",
+        "bundled":  false,
+        "filename":  "mokhtar_slimane.mp3",
+        "url":  "https://archive.org/download/adhan.notifications/Mokhtar_Hadj_Slimane_Adhan.mp3",
+        "size_kb":  3143
+    },
+    {
+        "id":  "hamad_deghreri",
+        "name":  "Hamad Al-Daghreeri",
+        "origin":  "Saudi Arabia",
+        "kind":  "regular",
+        "bundled":  false,
+        "filename":  "hamad_deghreri.mp3",
+        "url":  "https://raw.githubusercontent.com/abodehq/Athan-MP3/master/Sounds/Athan%20Hamad%20Deghreri.mp3",
+        "size_kb":  1265
+    },
+    {
+        "id":  "ibrahim_arkani",
+        "name":  "Ibrahim Al-Arkani",
+        "origin":  "Saudi Arabia",
+        "kind":  "regular",
+        "bundled":  false,
+        "filename":  "ibrahim_arkani.mp3",
+        "url":  "https://raw.githubusercontent.com/abodehq/Athan-MP3/master/Sounds/Athan%20Ibrahim%20Al-Arkani.mp3",
+        "size_kb":  1886
+    },
+    {
+        "id":  "mansoor_zahrani",
+        "name":  "Mansoor Az-Zahrani",
+        "origin":  "Saudi Arabia",
+        "kind":  "regular",
+        "bundled":  false,
+        "filename":  "mansoor_zahrani.mp3",
+        "url":  "https://raw.githubusercontent.com/abodehq/Athan-MP3/master/Sounds/Athan%20Mansoor%20Az-Zahrani.mp3",
+        "size_kb":  1497
+    },
+    {
+        "id":  "suhaib_khatba",
+        "name":  "Suhaib Khatba",
+        "origin":  "Jordan",
+        "kind":  "regular",
+        "bundled":  false,
+        "filename":  "suhaib_khatba.mp3",
+        "url":  "https://raw.githubusercontent.com/abodehq/Athan-MP3/master/Sounds/Athan%20Suhaib%20Khatba.mp3",
+        "size_kb":  716
+    },
+    {
+        "id":  "malek_chebae_fajr",
+        "name":  "Malek Chebae (Fajr)",
+        "origin":  "Lebanon",
+        "kind":  "fajr",
+        "bundled":  false,
+        "filename":  "malek_chebae_fajr.mp3",
+        "url":  "https://raw.githubusercontent.com/abodehq/Athan-MP3/master/Sounds/Athan%20Al-fajer%20-%20Malek%20chebae.mp3",
+        "size_kb":  1962
+    },
+    {
+        "id":  "turkey_istanbul",
+        "name":  "Istanbul Style Adhan",
+        "origin":  "Turkey",
+        "kind":  "regular",
+        "bundled":  false,
+        "filename":  "turkey_istanbul.mp3",
+        "url":  "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Adhan_Turkey_1_(أذان_تركيا).mp3",
+        "size_kb":  352
+    },
+    {
+        "id":  "kuwait_fajr",
+        "name":  "Kuwait Fajr Adhan",
+        "origin":  "Kuwait",
+        "kind":  "fajr",
+        "bundled":  true,
+        "filename":  "kuwait_fajr.mp3",
+        "url":  null,
+        "size_kb":  414
+    },
+    {
+        "id":  "algeria_fajr",
+        "name":  "Algeria Fajr Adhan",
+        "origin":  "Algeria",
+        "kind":  "fajr",
+        "bundled":  false,
+        "filename":  "algeria_fajr.mp3",
+        "url":  "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Adhan_Fajr_Algeria_(أذان_الفجر_الجزائر).mp3",
+        "size_kb":  350
+    }
+]

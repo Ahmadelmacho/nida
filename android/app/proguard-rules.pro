@@ -1,0 +1,2 @@
+-keep class com.ahmadelmacho.nida.model.** { *; }
+-keepclassmembers class com.ahmadelmacho.nida.model.** { *; }

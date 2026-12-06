@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="nida_bg_dark">#111110</color>
+    <color name="nida_accent">#DE9F48</color>
+    <color name="widget_text_primary">#171614</color>
+    <color name="widget_text_secondary">#524E48</color>
+    <color name="widget_accent">#9A5B13</color>
+    <color name="widget_progress_fill">#9A5B13</color>
+    <color name="widget_progress_track">#33171614</color>
+    <color name="widget_surface">#EBF8F6F2</color>
+    <color name="widget_stroke">#14171614</color>
+    <color name="widget_divider">#1F171614</color>
+</resources>
