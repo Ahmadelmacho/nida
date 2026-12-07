@@ -62,7 +62,7 @@ const loadedTodayPrayers = async (): Promise<HTMLElement> => {
 
 const updateStatus = (latestVersion: string | null): UpdateStatus => ({
   available: latestVersion !== null,
-  currentVersion: '0.1.0',
+  currentVersion: '0.2.0',
   latestVersion,
   notes: null
 });
@@ -340,7 +340,7 @@ describe('MainWindow', () => {
 
     await openSettingsSection('Updates & About');
     fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
-    expect(await screen.findByText('Nida 0.1.0 is up to date.')).toBeInTheDocument();
+    expect(await screen.findByText('Nida 0.2.0 is up to date.')).toBeInTheDocument();
   });
 
   it('checks for updates in-place from the right-click menu without changing tabs', async () => {
@@ -352,7 +352,7 @@ describe('MainWindow', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Check for updates' }));
 
     const toast = await screen.findByRole('complementary', { name: 'Update status' });
-    expect(toast).toHaveTextContent('Nida 0.1.0 is up to date.');
+    expect(toast).toHaveTextContent('Nida 0.2.0 is up to date.');
     expect(screen.getByRole('heading', { name: 'Prayer Tracker' })).toBeInTheDocument();
 
     fireEvent.click(within(toast).getByRole('button', { name: 'Dismiss update notification' }));
@@ -362,7 +362,7 @@ describe('MainWindow', () => {
     const stop = onUpdateStatus((status) => seen.push(status));
     act(() => emit('update-status', updateStatus('0.3.0')));
     const availableToast = await screen.findByRole('complementary', { name: 'Update status' });
-    expect(availableToast).toHaveTextContent('Version 0.3.0 is available. You have 0.1.0.');
+    expect(availableToast).toHaveTextContent('Version 0.3.0 is available. You have 0.2.0.');
     expect(screen.getByRole('button', { name: 'Update to Nida 0.3.0' })).toBeInTheDocument();
 
     fireEvent.click(within(availableToast).getByRole('button', { name: 'Details' }));
@@ -379,7 +379,7 @@ describe('MainWindow', () => {
 
     act(() => emit('update-status', updateStatus('0.4.0')));
     const freshToast = await screen.findByRole('complementary', { name: 'Update status' });
-    expect(freshToast).toHaveTextContent('Version 0.4.0 is available. You have 0.1.0.');
+    expect(freshToast).toHaveTextContent('Version 0.4.0 is available. You have 0.2.0.');
     expect(within(freshToast).getByRole('button', { name: 'Install' })).toBeInTheDocument();
 
     stop();
