@@ -60,3 +60,79 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew testDebugUnitTest --no-daemon
+
+  ios:
+    name: iOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Run iOS simulator tests
+        working-directory: ios
+        run: |
+          SIM_ID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; ips=[x for k,v in sorted(d.items(), reverse=True) if 'iOS' in k for x in v if 'iPhone' in x['name'] and x.get('isAvailable')]; print(ips[0]['udid'])")
+          echo "Using simulator $SIM_ID"
+          xcodebuild test \
+            -project Nida.xcodeproj \
+            -scheme Nida \
+            -destination "platform=iOS Simulator,id=$SIM_ID" \
+            -derivedDataPath build-sim \
+            CODE_SIGNING_ALLOWED=NO
+      - name: Build unsigned arm64 iOS IPA
+        working-directory: ios
+        run: |
+          xcodebuild build \
+            -project Nida.xcodeproj \
+            -scheme Nida \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build-device \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
+          APP="build-device/Build/Products/Release-iphoneos/Nida.app"
+          test -d "$APP/PlugIns/NidaWidgets.appex"
+          CAF_COUNT=$(find "$APP" -maxdepth 1 -name '*_notif.caf' | wc -l | tr -d ' ')
+          echo "Root notification CAF count: $CAF_COUNT"
+          test "$CAF_COUNT" -eq 8
+          mkdir -p dist/Payload
+          cp -R "$APP" dist/Payload/Nida.app
+          cd dist
+          zip -qr Nida-iOS.ipa Payload
+          ls -lh Nida-iOS.ipa
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nida-iOS-ipa
+          path: ios/dist/Nida-iOS.ipa
+
+  macos:
+    name: macOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: pnpm install --frozen-lockfile
+      - name: Build macOS universal DMG
+        run: pnpm tauri build --target universal-apple-darwin --bundles dmg
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nida-macOS-dmg
+          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
