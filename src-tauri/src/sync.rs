@@ -332,21 +332,168 @@ fn sync_file_path() -> PathBuf {
     settings::app_dir().join("sync.json")
 }
 
+#[cfg(target_os = "windows")]
+#[derive(Debug, Serialize, Deserialize)]
+struct EncryptedStoreEnvelope {
+    v: u8,
+    enc: String,
+    data: String,
+}
+
+#[cfg(target_os = "windows")]
+struct DpapiBufferGuard(*mut u8);
+
+#[cfg(target_os = "windows")]
+impl Drop for DpapiBufferGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                windows_sys::Win32::Foundation::LocalFree(self.0 as _);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn dpapi_protect(plaintext: &[u8]) -> Result<Vec<u8>, String> {
+    use windows_sys::Win32::Security::Cryptography::{
+        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData,
+    };
+
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(plaintext.len())
+            .map_err(|_| "Sync store too large to encrypt.".to_string())?,
+        pbData: plaintext.as_ptr() as *mut u8,
+    };
+    let mut output = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: std::ptr::null_mut(),
+    };
+
+    let ok = unsafe {
+        CryptProtectData(
+            &input,
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+    };
+    let _guard = DpapiBufferGuard(output.pbData);
+    if ok == 0 {
+        return Err("Windows DPAPI encryption failed.".to_string());
+    }
+    if output.pbData.is_null() {
+        return Err("Windows DPAPI encryption returned an empty buffer.".to_string());
+    }
+    let encrypted = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec() };
+    Ok(encrypted)
+}
+
+#[cfg(target_os = "windows")]
+fn dpapi_unprotect(ciphertext: &[u8]) -> Result<Vec<u8>, String> {
+    use windows_sys::Win32::Security::Cryptography::{
+        CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptUnprotectData,
+    };
+
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(ciphertext.len())
+            .map_err(|_| "Encrypted sync store too large.".to_string())?,
+        pbData: ciphertext.as_ptr() as *mut u8,
+    };
+    let mut output = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: std::ptr::null_mut(),
+    };
+
+    let ok = unsafe {
+        CryptUnprotectData(
+            &input,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+    };
+    let _guard = DpapiBufferGuard(output.pbData);
+    if ok == 0 {
+        return Err("Windows DPAPI decryption failed.".to_string());
+    }
+    if output.pbData.is_null() {
+        return Err("Windows DPAPI decryption returned an empty buffer.".to_string());
+    }
+    let decrypted = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec() };
+    Ok(decrypted)
+}
+
+fn normalize_loaded_store(mut store: SyncStoreFile) -> SyncStoreFile {
+    if store.client_id.trim().is_empty() {
+        store.client_id = random_urlsafe(18);
+    }
+    store
+}
+
+#[cfg(target_os = "windows")]
+fn encode_store_bytes(store: &SyncStoreFile) -> Result<Vec<u8>, String> {
+    use base64::engine::general_purpose::STANDARD;
+
+    let plaintext = serde_json::to_vec(store).map_err(|e| e.to_string())?;
+    let protected = dpapi_protect(&plaintext)?;
+    let envelope = EncryptedStoreEnvelope {
+        v: 1,
+        enc: "dpapi".to_string(),
+        data: STANDARD.encode(protected),
+    };
+    serde_json::to_vec(&envelope).map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn encode_store_bytes(store: &SyncStoreFile) -> Result<Vec<u8>, String> {
+    serde_json::to_vec_pretty(store).map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "windows")]
+fn load_store_from(path: &Path) -> SyncStoreFile {
+    use base64::engine::general_purpose::STANDARD;
+
+    let Ok(text) = fs::read_to_string(path) else {
+        return SyncStoreFile::default();
+    };
+    if let Ok(envelope) = serde_json::from_str::<EncryptedStoreEnvelope>(&text)
+        && envelope.v == 1
+        && envelope.enc == "dpapi"
+    {
+        return STANDARD
+            .decode(envelope.data.as_bytes())
+            .ok()
+            .and_then(|ciphertext| dpapi_unprotect(&ciphertext).ok())
+            .and_then(|plaintext| serde_json::from_slice::<SyncStoreFile>(&plaintext).ok())
+            .map(normalize_loaded_store)
+            .unwrap_or_default();
+    }
+    if let Ok(legacy) = serde_json::from_str::<SyncStoreFile>(&text) {
+        let store = normalize_loaded_store(legacy);
+        let _ = save_store_to(path, &store);
+        return store;
+    }
+    SyncStoreFile::default()
+}
+
+#[cfg(not(target_os = "windows"))]
 fn load_store_from(path: &Path) -> SyncStoreFile {
     fs::read_to_string(path)
         .ok()
         .and_then(|text| serde_json::from_str::<SyncStoreFile>(&text).ok())
-        .map(|mut store| {
-            if store.client_id.trim().is_empty() {
-                store.client_id = random_urlsafe(18);
-            }
-            store
-        })
+        .map(normalize_loaded_store)
         .unwrap_or_default()
 }
 
 fn save_store_to(path: &Path, store: &SyncStoreFile) -> Result<(), String> {
-    let bytes = serde_json::to_vec_pretty(store).map_err(|e| e.to_string())?;
+    let bytes = encode_store_bytes(store)?;
     settings::write_atomic(path, &bytes)?;
     #[cfg(unix)]
     {
@@ -1908,5 +2055,77 @@ mod tests {
         assert!(!store.initial_merge_done);
         assert_eq!(store.last_rev, 0);
         assert!(store.pending_tracker.is_empty());
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn dpapi_encrypts_sync_store_and_migrates_legacy_plaintext() {
+        let dir = std::env::temp_dir().join(format!("nida-sync-dpapi-{}", settings::unique_tag()));
+        let path = dir.join("sync.json");
+
+        let sample_session = StoredSession {
+            user: SyncAccount {
+                id: "usr_dpapi_test".to_string(),
+                email: "user@example.com".to_string(),
+                name: Some("Test User".to_string()),
+                provider: "email".to_string(),
+            },
+            access_token: "secret-access-token-12345".to_string(),
+            access_token_expires_at_ms: 1_900_000_000_000,
+            refresh_token: "secret-refresh-token-67890".to_string(),
+            session_id: "sess_test_1".to_string(),
+            session_expires_at_ms: 1_950_000_000_000,
+        };
+
+        let mut store = SyncStoreFile::default();
+        store.client_id = "client-dpapi-roundtrip".to_string();
+        store.session = Some(sample_session.clone());
+        store.last_rev = 7;
+
+        save_store_to(&path, &store).unwrap();
+        let on_disk = fs::read_to_string(&path).unwrap();
+        assert!(!on_disk.contains("secret-access-token-12345"));
+        assert!(!on_disk.contains("secret-refresh-token-67890"));
+        let envelope: EncryptedStoreEnvelope = serde_json::from_str(&on_disk).unwrap();
+        assert_eq!(envelope.v, 1);
+        assert_eq!(envelope.enc, "dpapi");
+        assert!(!envelope.data.is_empty());
+
+        let restored = load_store_from(&path);
+        assert_eq!(restored.client_id, "client-dpapi-roundtrip");
+        assert_eq!(restored.last_rev, 7);
+        let restored_session = restored.session.unwrap();
+        assert_eq!(restored_session.access_token, "secret-access-token-12345");
+        assert_eq!(restored_session.refresh_token, "secret-refresh-token-67890");
+        assert_eq!(restored_session.user.email, "user@example.com");
+
+        let legacy_path = dir.join("sync_legacy.json");
+        let legacy_json = serde_json::to_vec_pretty(&store).unwrap();
+        settings::write_atomic(&legacy_path, &legacy_json).unwrap();
+        assert!(
+            fs::read_to_string(&legacy_path)
+                .unwrap()
+                .contains("secret-access-token-12345")
+        );
+
+        let migrated = load_store_from(&legacy_path);
+        let migrated_session = migrated.session.unwrap();
+        assert_eq!(migrated_session.access_token, "secret-access-token-12345");
+        assert_eq!(migrated_session.refresh_token, "secret-refresh-token-67890");
+
+        let migrated_on_disk = fs::read_to_string(&legacy_path).unwrap();
+        assert!(!migrated_on_disk.contains("secret-access-token-12345"));
+        let migrated_envelope: EncryptedStoreEnvelope =
+            serde_json::from_str(&migrated_on_disk).unwrap();
+        assert_eq!(migrated_envelope.v, 1);
+        assert_eq!(migrated_envelope.enc, "dpapi");
+
+        let reloaded = load_store_from(&legacy_path);
+        assert_eq!(
+            reloaded.session.unwrap().refresh_token,
+            "secret-refresh-token-67890"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

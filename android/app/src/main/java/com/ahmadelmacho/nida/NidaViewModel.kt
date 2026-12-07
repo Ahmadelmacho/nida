@@ -654,7 +654,9 @@ class NidaViewModel(application: Application) : AndroidViewModel(application), N
                 context = app,
                 downloadUrl = apkUrl,
                 version = info.latestVersion ?: "latest",
-                currentVersion = BuildConfig.VERSION_NAME
+                currentVersion = BuildConfig.VERSION_NAME,
+                apkAssetName = info.apkAssetName,
+                checksumsUrl = info.checksumsUrl
             ) { downloaded, total, pct ->
                 state.update {
                     it.copy(

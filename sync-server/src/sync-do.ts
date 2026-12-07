@@ -11,6 +11,9 @@ import {
 } from './types';
 import { MAX_BATCH_TRACKER, sanitizePrefEntries, sanitizeTrackerItem } from './validate';
 
+export const MAX_WS_MESSAGE_CHARS = 128 * 1024;
+export const MAX_HTTP_PUSH_BYTES = 256 * 1024;
+
 interface WsAttachment {
   clientId: string;
   sessionId: string;
@@ -346,7 +349,31 @@ export class UserSyncDO extends DurableObject<Env> {
     }
 
     if (url.pathname === '/push' && request.method === 'POST') {
-      const payload = (await request.json().catch(() => null)) as SyncPushPayload | null;
+      const contentLengthHeader = request.headers.get('Content-Length');
+      if (contentLengthHeader !== null) {
+        const contentLength = Number(contentLengthHeader);
+        if (Number.isFinite(contentLength) && contentLength > MAX_HTTP_PUSH_BYTES) {
+          return Response.json({ error: 'Sync payload too large.' }, { status: 413 });
+        }
+      }
+
+      const rawText = await request.text().catch(() => null);
+      if (rawText === null) {
+        return Response.json({ error: 'Invalid sync payload' }, { status: 400 });
+      }
+      if (
+        rawText.length > MAX_HTTP_PUSH_BYTES ||
+        new TextEncoder().encode(rawText).byteLength > MAX_HTTP_PUSH_BYTES
+      ) {
+        return Response.json({ error: 'Sync payload too large.' }, { status: 413 });
+      }
+
+      let payload: SyncPushPayload | null = null;
+      try {
+        payload = JSON.parse(rawText) as SyncPushPayload;
+      } catch {
+        payload = null;
+      }
       if (!payload || typeof payload !== 'object') {
         return Response.json({ error: 'Invalid sync payload' }, { status: 400 });
       }
@@ -410,6 +437,11 @@ export class UserSyncDO extends DurableObject<Env> {
         ws.close(4001, 'Session expired');
       } catch {
       }
+      return;
+    }
+
+    if (message.length > MAX_WS_MESSAGE_CHARS) {
+      ws.send(JSON.stringify({ type: 'error', message: 'Sync frame too large.' }));
       return;
     }
 

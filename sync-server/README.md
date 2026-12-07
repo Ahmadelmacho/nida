@@ -42,6 +42,8 @@ Set `EMAIL_FROM` in `wrangler.toml` to a verified sender address on your domain,
 pnpm run deploy
 ```
 
+Wrangler resolves the target Cloudflare account via `wrangler login` or the `CLOUDFLARE_ACCOUNT_ID` environment variable.
+
 ## Local development
 
 Create `sync-server/.dev.vars`:

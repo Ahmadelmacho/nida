@@ -1,6 +1,8 @@
 use crate::AppState;
 use crate::models::{InstallOutcome, UpdateProgress, UpdateStatus};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -13,6 +15,7 @@ const GITHUB_RELEASE_API: &str = "https://api.github.com/repos/Ahmadelmacho/nida
 const GITHUB_RELEASE_PAGE: &str = "https://github.com/Ahmadelmacho/nida/releases/latest";
 const GITHUB_DOWNLOAD_PREFIX: &str = "https://github.com/Ahmadelmacho/nida/releases/download/";
 const MAX_INSTALLER_BYTES: u64 = 150 * 1024 * 1024;
+const MAX_CHECKSUMS_BYTES: u64 = 256 * 1024;
 const PROGRESS_THROTTLE_MS: u64 = 90;
 
 #[derive(Debug, Deserialize)]
@@ -79,6 +82,12 @@ pub fn is_verified_download_url(url: &str) -> bool {
     url.starts_with(GITHUB_DOWNLOAD_PREFIX) && !url.contains("..") && !url.contains('\\')
 }
 
+struct GithubReleaseDetails {
+    status: UpdateStatus,
+    asset_name: Option<String>,
+    checksums_url: Option<String>,
+}
+
 fn pick_windows_asset(assets: &[GithubAsset]) -> Option<&GithubAsset> {
     let valid = |asset: &&GithubAsset| {
         let lower = asset.name.to_ascii_lowercase();
@@ -101,6 +110,86 @@ fn pick_windows_asset(assets: &[GithubAsset]) -> Option<&GithubAsset> {
                 .find(|asset| asset.name.to_ascii_lowercase().ends_with(".exe"))
         })
         .or_else(|| assets.iter().find(valid))
+}
+
+fn pick_checksums_asset(assets: &[GithubAsset]) -> Option<&GithubAsset> {
+    assets.iter().find(|asset| {
+        asset.name == "SHA256SUMS.txt" && is_verified_download_url(&asset.browser_download_url)
+    })
+}
+
+pub fn parse_sha256_sums(contents: &str, target_filename: &str) -> Option<String> {
+    let target = target_filename.trim();
+    if target.is_empty() {
+        return None;
+    }
+    for raw_line in contents.lines() {
+        let line = raw_line.trim_start_matches('\u{FEFF}').trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some(split_idx) = line.find(|c: char| c.is_ascii_whitespace()) else {
+            continue;
+        };
+        let hash = &line[..split_idx];
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            continue;
+        }
+        let rest = line[split_idx..].trim_start();
+        if rest.is_empty() {
+            continue;
+        }
+        let candidate = rest.strip_prefix('*').unwrap_or(rest);
+        let basename = candidate.rsplit(['/', '\\']).next().unwrap_or(candidate);
+        if basename == target {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+fn hex_encode_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
+
+async fn fetch_expected_sha256(
+    client: &reqwest::Client,
+    checksums_url: &str,
+    asset_name: &str,
+) -> Result<Option<String>, String> {
+    if !is_verified_download_url(checksums_url) {
+        return Err("Update checksum URL could not be verified.".to_string());
+    }
+    let response = client
+        .get(checksums_url)
+        .send()
+        .await
+        .map_err(|_| {
+            "Could not download update checksums. Check your connection and try again.".to_string()
+        })?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Update checksum download failed with status {}.",
+            response.status().as_u16()
+        ));
+    }
+    if let Some(len) = response.content_length()
+        && len > MAX_CHECKSUMS_BYTES
+    {
+        return Err("The update checksums file is larger than expected.".to_string());
+    }
+    let body = response
+        .text()
+        .await
+        .map_err(|_| "Could not read update checksums.".to_string())?;
+    if body.len() as u64 > MAX_CHECKSUMS_BYTES {
+        return Err("The update checksums file is larger than expected.".to_string());
+    }
+    Ok(parse_sha256_sums(&body, asset_name))
 }
 
 fn build_http_client(current_version: &str, timeout: Duration) -> Result<reqwest::Client, String> {
@@ -135,7 +224,7 @@ fn clean_release_notes(raw: Option<String>) -> Option<String> {
         .filter(|text| !text.is_empty())
 }
 
-async fn check_github_release(current_version: &str) -> Result<UpdateStatus, String> {
+async fn fetch_github_release(current_version: &str) -> Result<GithubReleaseDetails, String> {
     let client = build_http_client(current_version, Duration::from_secs(12))?;
     let response = client
         .get(GITHUB_RELEASE_API)
@@ -145,16 +234,20 @@ async fn check_github_release(current_version: &str) -> Result<UpdateStatus, Str
         .map_err(|_| "Could not reach GitHub to check for updates. Check your internet connection.".to_string())?;
 
     if response.status().as_u16() == 404 {
-        return Ok(UpdateStatus {
-            available: false,
-            current_version: current_version.to_string(),
-            latest_version: Some(current_version.to_string()),
-            notes: None,
-            release_url: Some(GITHUB_RELEASE_PAGE.to_string()),
-            download_url: None,
-            published_at: None,
-            asset_size_bytes: None,
-            can_auto_install: false,
+        return Ok(GithubReleaseDetails {
+            status: UpdateStatus {
+                available: false,
+                current_version: current_version.to_string(),
+                latest_version: Some(current_version.to_string()),
+                notes: None,
+                release_url: Some(GITHUB_RELEASE_PAGE.to_string()),
+                download_url: None,
+                published_at: None,
+                asset_size_bytes: None,
+                can_auto_install: false,
+            },
+            asset_name: None,
+            checksums_url: None,
         });
     }
 
@@ -177,27 +270,40 @@ async fn check_github_release(current_version: &str) -> Result<UpdateStatus, Str
     } else {
         None
     };
+    let asset_name = asset.map(|item| item.name.clone());
     let download_url = asset.map(|item| item.browser_download_url.clone());
     let asset_size_bytes = asset.and_then(|item| item.size);
+    let checksums_url = pick_checksums_asset(&release.assets)
+        .map(|item| item.browser_download_url.clone());
 
-    Ok(UpdateStatus {
-        available,
-        current_version: current_version.to_string(),
-        latest_version: Some(latest),
-        notes: if available {
-            clean_release_notes(release.body)
-        } else {
-            None
+    Ok(GithubReleaseDetails {
+        status: UpdateStatus {
+            available,
+            current_version: current_version.to_string(),
+            latest_version: Some(latest),
+            notes: if available {
+                clean_release_notes(release.body)
+            } else {
+                None
+            },
+            release_url: release
+                .html_url
+                .filter(|url| url.starts_with("https://github.com/Ahmadelmacho/nida"))
+                .or_else(|| Some(GITHUB_RELEASE_PAGE.to_string())),
+            download_url: if available { download_url.clone() } else { None },
+            published_at: release.published_at,
+            asset_size_bytes: if available { asset_size_bytes } else { None },
+            can_auto_install: available && download_url.is_some(),
         },
-        release_url: release
-            .html_url
-            .filter(|url| url.starts_with("https://github.com/Ahmadelmacho/nida"))
-            .or_else(|| Some(GITHUB_RELEASE_PAGE.to_string())),
-        download_url: if available { download_url.clone() } else { None },
-        published_at: release.published_at,
-        asset_size_bytes: if available { asset_size_bytes } else { None },
-        can_auto_install: available && download_url.is_some(),
+        asset_name: if available { asset_name } else { None },
+        checksums_url: if available { checksums_url } else { None },
     })
+}
+
+async fn check_github_release(current_version: &str) -> Result<UpdateStatus, String> {
+    fetch_github_release(current_version)
+        .await
+        .map(|details| details.status)
 }
 
 pub async fn check(app: &AppHandle) -> Result<UpdateStatus, String> {
@@ -284,7 +390,8 @@ fn launch_installer(_path: &PathBuf) -> Result<(), String> {
 }
 
 async fn install_via_github(app: &AppHandle, current_version: &str) -> Result<InstallOutcome, String> {
-    let status = check_github_release(current_version).await?;
+    let details = fetch_github_release(current_version).await?;
+    let status = details.status;
     if !status.available {
         return Err("Nida is already up to date.".to_string());
     }
@@ -299,6 +406,13 @@ async fn install_via_github(app: &AppHandle, current_version: &str) -> Result<In
     emit_progress(app, "downloading", 0, status.asset_size_bytes);
 
     let client = build_http_client(current_version, Duration::from_secs(300))?;
+    let expected_sha256 = match (details.checksums_url.as_deref(), details.asset_name.as_deref()) {
+        (Some(checksums_url), Some(asset_name)) => {
+            fetch_expected_sha256(&client, checksums_url, asset_name).await?
+        }
+        _ => None,
+    };
+
     let mut response = client
         .get(&download_url)
         .send()
@@ -325,19 +439,28 @@ async fn install_via_github(app: &AppHandle, current_version: &str) -> Result<In
         .await
         .map_err(|e| format!("Could not prepare temporary update file: {e}"))?;
 
+    let mut hasher = Sha256::new();
     let mut downloaded: u64 = 0;
     let mut last_emit = Instant::now();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| "The update download was interrupted. Try again.".to_string())?
-    {
+    loop {
+        let next_chunk = match response.chunk().await {
+            Ok(chunk) => chunk,
+            Err(_) => {
+                drop(file);
+                let _ = tokio::fs::remove_file(&part_path).await;
+                return Err("The update download was interrupted. Try again.".to_string());
+            }
+        };
+        let Some(chunk) = next_chunk else {
+            break;
+        };
         downloaded = downloaded.saturating_add(chunk.len() as u64);
         if downloaded > MAX_INSTALLER_BYTES {
             drop(file);
             let _ = tokio::fs::remove_file(&part_path).await;
             return Err("The update file exceeded the size limit.".to_string());
         }
+        hasher.update(&chunk);
         if let Err(err) = file.write_all(&chunk).await {
             drop(file);
             let _ = tokio::fs::remove_file(&part_path).await;
@@ -348,10 +471,20 @@ async fn install_via_github(app: &AppHandle, current_version: &str) -> Result<In
             last_emit = Instant::now();
         }
     }
-    file.flush()
-        .await
-        .map_err(|e| format!("Could not finish writing update file: {e}"))?;
+    if let Err(err) = file.flush().await {
+        drop(file);
+        let _ = tokio::fs::remove_file(&part_path).await;
+        return Err(format!("Could not finish writing update file: {err}"));
+    }
     drop(file);
+
+    if let Some(expected) = expected_sha256 {
+        let actual = hex_encode_lower(&hasher.finalize());
+        if actual != expected {
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Err("Downloaded update failed SHA-256 integrity verification.".to_string());
+        }
+    }
 
     let _ = tokio::fs::remove_file(&target_path).await;
     tokio::fs::rename(&part_path, &target_path)
@@ -470,5 +603,56 @@ mod tests {
             size: Some(1_000),
         }];
         assert!(pick_windows_asset(&only_untrusted).is_none());
+    }
+
+    #[test]
+    fn checksums_asset_picker_requires_verified_github_url() {
+        let trusted = vec![
+            GithubAsset {
+                name: "SHA256SUMS.txt".to_string(),
+                browser_download_url: "https://evil.example.com/SHA256SUMS.txt".to_string(),
+                size: Some(256),
+            },
+            GithubAsset {
+                name: "SHA256SUMS.txt".to_string(),
+                browser_download_url: "https://github.com/Ahmadelmacho/nida/releases/download/v0.2.0/SHA256SUMS.txt".to_string(),
+                size: Some(256),
+            },
+        ];
+        let picked = pick_checksums_asset(&trusted).unwrap();
+        assert!(picked.browser_download_url.starts_with(GITHUB_DOWNLOAD_PREFIX));
+    }
+
+    #[test]
+    fn parse_sha256_sums_matches_filename_and_normalizes_hex() {
+        let lower_hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let upper_hash = "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789";
+        let manifest = format!(
+            "\n# release checksums\n\
+            not-a-valid-line\n\
+            123456  short-hash.exe\n\
+            zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz  non-hex.exe\n\
+            {lower_hash}  Nida_0.2.0_x64-setup.exe\r\n\
+            {upper_hash} *./Nida_0.2.0_x64_en-US.msi\n\
+            {lower_hash}\n"
+        );
+
+        assert_eq!(
+            parse_sha256_sums(&manifest, "Nida_0.2.0_x64-setup.exe").as_deref(),
+            Some(lower_hash)
+        );
+        assert_eq!(
+            parse_sha256_sums(&manifest, "Nida_0.2.0_x64_en-US.msi").as_deref(),
+            Some("abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789")
+        );
+        let bom_manifest = format!("\u{FEFF}{lower_hash}  release\\Nida_0.2.0_x64-setup.exe\n");
+        assert_eq!(
+            parse_sha256_sums(&bom_manifest, "Nida_0.2.0_x64-setup.exe").as_deref(),
+            Some(lower_hash)
+        );
+        assert!(parse_sha256_sums(&manifest, "missing-installer.exe").is_none());
+        assert!(parse_sha256_sums(&manifest, "short-hash.exe").is_none());
+        assert!(parse_sha256_sums(&manifest, "non-hex.exe").is_none());
+        assert!(parse_sha256_sums(&manifest, "").is_none());
     }
 }

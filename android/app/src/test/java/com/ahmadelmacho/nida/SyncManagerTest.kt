@@ -1,10 +1,14 @@
 package com.ahmadelmacho.nida
 
 import com.ahmadelmacho.nida.core.PendingGoogleOAuth
+import com.ahmadelmacho.nida.core.SecretBox
+import com.ahmadelmacho.nida.core.StoredSession
+import com.ahmadelmacho.nida.core.SyncAccount
 import com.ahmadelmacho.nida.core.SyncConnectionStatus
 import com.ahmadelmacho.nida.core.SyncProtocol
 import com.ahmadelmacho.nida.core.SyncStoreFile
 import com.ahmadelmacho.nida.core.TrackerSyncItem
+import kotlinx.serialization.encodeToString
 import com.ahmadelmacho.nida.model.AppSettings
 import com.ahmadelmacho.nida.model.CustomVoice
 import com.ahmadelmacho.nida.model.MadhabId
@@ -151,5 +155,42 @@ class SyncManagerTest {
     fun trackerSyncKeyMatchesCrossPlatformFormat() {
         assertEquals("2026-12-07|fajr", SyncProtocol.trackerSyncKey("2026-12-07", PrayerId.FAJR))
         assertEquals("2026-12-07|isha", SyncProtocol.trackerSyncKey("2026-12-07", PrayerId.ISHA))
+    }
+
+    @Test
+    fun storePayloadCodecMigratesLegacyJsonAndHandlesEncryptedEnvelopes() {
+        val original = SyncStoreFile(
+            clientId = "client-123",
+            session = StoredSession(
+                user = SyncAccount(id = "u-1", email = "user@example.com", name = "Test", provider = "email"),
+                accessToken = "access-abc",
+                accessTokenExpiresAtMs = 1_800_000_000_000L,
+                refreshToken = "refresh-xyz",
+                sessionId = "sess-1",
+                sessionExpiresAtMs = 1_900_000_000_000L
+            ),
+            accountUserId = "u-1"
+        )
+        val plainJson = SyncProtocol.json.encodeToString(original)
+
+        val (legacyDecoded, needsMigration) = SyncProtocol.decodeStorePayload(plainJson) { null }
+        assertTrue(needsMigration)
+        assertEquals(original.session?.refreshToken, legacyDecoded.session?.refreshToken)
+        assertEquals(original.clientId, legacyDecoded.clientId)
+
+        val fakeEnvelope = "${SecretBox.ENVELOPE_PREFIX}AQIDBAUGBwgJCgsM:dGVzdGNpcGhlcg=="
+        val encoded = SyncProtocol.encodeStorePayload(original) { fakeEnvelope }
+        assertEquals(fakeEnvelope, encoded)
+
+        val (encDecoded, encNeedsMigration) = SyncProtocol.decodeStorePayload(encoded) { plainJson }
+        assertFalse(encNeedsMigration)
+        assertEquals(original.session?.accessToken, encDecoded.session?.accessToken)
+
+        val (corruptDecoded, corruptNeedsMigration) = SyncProtocol.decodeStorePayload(fakeEnvelope) { null }
+        assertFalse(corruptNeedsMigration)
+        assertNull(corruptDecoded.session)
+
+        val fallback = SyncProtocol.encodeStorePayload(original) { throw IllegalStateException("no keystore") }
+        assertEquals(plainJson, fallback)
     }
 }

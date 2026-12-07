@@ -19,7 +19,9 @@ const SESSION_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 const REFRESH_GRACE_MS = 60 * 1000;
 const ACCESS_TOKEN_TTL_SECONDS = 60 * 60;
 const RATE_WINDOW_MS = 15 * 60 * 1000;
-const DAILY_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const DAILY_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const OTP_GLOBAL_DAILY_BUCKET = 'otp:global:daily';
+export const OTP_GLOBAL_DAILY_LIMIT = 280;
 
 interface UserRow {
   id: string;
@@ -380,6 +382,19 @@ export async function handleEmailStart(request: Request, env: Env): Promise<Resp
   ]);
   if (!emailAllowed || !emailDailyAllowed || !ipAllowed) {
     return jsonError('Too many sign-in codes requested. Please wait a few minutes and try again.', 429);
+  }
+
+  const globalDailyAllowed = await checkRateLimit(
+    env.DB,
+    OTP_GLOBAL_DAILY_BUCKET,
+    OTP_GLOBAL_DAILY_LIMIT,
+    DAILY_WINDOW_MS
+  );
+  if (!globalDailyAllowed) {
+    return jsonError(
+      'Daily email sign-in limit reached. Sign in with Google instead or try again tomorrow.',
+      429
+    );
   }
 
   const code = generateSixDigitCode();

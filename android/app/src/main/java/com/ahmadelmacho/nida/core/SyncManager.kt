@@ -471,6 +471,36 @@ object SyncProtocol {
             serverUrl = serverUrl
         )
     }
+
+    internal fun decodeStorePayload(
+        raw: String,
+        decrypt: (String) -> String?
+    ): Pair<SyncStoreFile, Boolean> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) {
+            return SyncStoreFile() to false
+        }
+        if (trimmed.startsWith(SecretBox.ENVELOPE_PREFIX)) {
+            val decrypted = runCatching { decrypt(trimmed) }.getOrNull() ?: return SyncStoreFile() to false
+            val parsed = runCatching { json.decodeFromString<SyncStoreFile>(decrypted) }.getOrNull()
+                ?: return SyncStoreFile() to false
+            return parsed to false
+        }
+        if (trimmed.startsWith("{")) {
+            val parsed = runCatching { json.decodeFromString<SyncStoreFile>(trimmed) }.getOrNull()
+                ?: return SyncStoreFile() to false
+            return parsed to true
+        }
+        return SyncStoreFile() to false
+    }
+
+    internal fun encodeStorePayload(
+        store: SyncStoreFile,
+        encrypt: (String) -> String
+    ): String {
+        val serialized = json.encodeToString(store)
+        return runCatching { encrypt(serialized) }.getOrElse { serialized }
+    }
 }
 
 class SyncManager private constructor(context: Context) {
@@ -527,13 +557,24 @@ class SyncManager private constructor(context: Context) {
             return SyncStoreFile()
         }
         return runCatching {
-            SyncProtocol.json.decodeFromString<SyncStoreFile>(file.readText(Charsets.UTF_8))
+            val raw = file.readText(Charsets.UTF_8)
+            val (loaded, needsMigration) = SyncProtocol.decodeStorePayload(raw, SecretBox::decrypt)
+            if (needsMigration) {
+                runCatching {
+                    val encrypted = SyncProtocol.encodeStorePayload(loaded, SecretBox::encrypt)
+                    if (encrypted.startsWith(SecretBox.ENVELOPE_PREFIX)) {
+                        AtomicFile.write(file, encrypted)
+                    }
+                }
+            }
+            loaded
         }.getOrElse { SyncStoreFile() }
     }
 
     private fun persistStoreLocked() {
         runCatching {
-            AtomicFile.write(file, SyncProtocol.json.encodeToString(store))
+            val payload = SyncProtocol.encodeStorePayload(store, SecretBox::encrypt)
+            AtomicFile.write(file, payload)
         }
     }
 

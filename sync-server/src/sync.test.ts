@@ -1,13 +1,23 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('./sync-do', () => ({
+  UserSyncDO: class {}
+}));
+
 import { FAVICON_PNG, OG_IMAGE_PNG, pngResponse } from './assets';
 import {
+  OTP_GLOBAL_DAILY_BUCKET,
+  OTP_GLOBAL_DAILY_LIMIT,
+  handleEmailStart,
   isAllowedRedirectUri,
   normalizeEmail,
   normalizeIpForRateLimit,
   upsertEmailUser,
   upsertGoogleUser
 } from './auth';
+import worker, { withSecurityHeaders } from './index';
 import { renderHomePage, renderPrivacyPage, renderRobotsTxt, renderSitemapXml } from './pages';
+import type { Env } from './types';
 import {
   generateSixDigitCode,
   sha256Base64Url,
@@ -294,5 +304,116 @@ describe('nida-sync crypto and validation', () => {
     expect(updated.id).toBe(googleUser.id);
     expect(updated.email).toBe('ahmad@example.com');
     expect(updated.name).toBe('Ahmad Updated');
+  });
+
+  it('enforces the global daily OTP cap and returns 429 cleanly', async () => {
+    const now = Date.now();
+    const rateLimits = new Map<string, { count: number; windowStartMs: number }>([
+      [OTP_GLOBAL_DAILY_BUCKET, { count: OTP_GLOBAL_DAILY_LIMIT - 1, windowStartMs: now }]
+    ]);
+    let otpInserts = 0;
+
+    const mockDb = {
+      prepare(sql: string) {
+        return {
+          bind(...args: unknown[]) {
+            return {
+              async first<T>() {
+                if (sql.includes('INSERT INTO rate_limits')) {
+                  const [bucket, ts, cutoff] = args as [string, number, number];
+                  const existing = rateLimits.get(bucket);
+                  if (!existing || existing.windowStartMs <= cutoff) {
+                    rateLimits.set(bucket, { count: 1, windowStartMs: ts });
+                    return { count: 1 } as T;
+                  }
+                  existing.count += 1;
+                  return { count: existing.count } as T;
+                }
+                return null;
+              },
+              async run() {
+                if (sql.includes('INSERT INTO email_otps')) {
+                  otpInserts += 1;
+                }
+                return { success: true };
+              }
+            };
+          }
+        };
+      }
+    } as unknown as D1Database;
+
+    const env: Env = {
+      DB: mockDb,
+      USER_SYNC: {} as DurableObjectNamespace,
+      JWT_SECRET: 'test-secret-key-32-bytes-minimum-value',
+      DEV_MODE: 'true'
+    };
+
+    const allowedRes = await handleEmailStart(
+      new Request('https://nida-sync.buhmeed.com/auth/email/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.10' },
+        body: JSON.stringify({ email: 'first@example.com' })
+      }),
+      env
+    );
+    expect(allowedRes.status).toBe(200);
+    expect(otpInserts).toBe(1);
+
+    const cappedRes = await handleEmailStart(
+      new Request('https://nida-sync.buhmeed.com/auth/email/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.11' },
+        body: JSON.stringify({ email: 'second@example.com' })
+      }),
+      env
+    );
+    expect(cappedRes.status).toBe(429);
+    const cappedBody = (await cappedRes.json()) as { error?: string };
+    expect(cappedBody.error).toBe(
+      'Daily email sign-in limit reached. Sign in with Google instead or try again tomorrow.'
+    );
+    expect(otpInserts).toBe(1);
+    expect(rateLimits.get(OTP_GLOBAL_DAILY_BUCKET)?.count).toBe(OTP_GLOBAL_DAILY_LIMIT + 1);
+  });
+
+  it('applies security headers to HTTP responses and skips 101 WebSocket upgrades', async () => {
+    const jsonRes = withSecurityHeaders(Response.json({ ok: true }, { status: 200 }));
+    expect(jsonRes.status).toBe(200);
+    expect(jsonRes.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(jsonRes.headers.get('Referrer-Policy')).toBe('no-referrer');
+    expect(jsonRes.headers.get('X-Frame-Options')).toBe('DENY');
+    expect(await jsonRes.json()).toEqual({ ok: true });
+
+    const redirectRes = withSecurityHeaders(Response.redirect('https://nida-sync.buhmeed.com/privacy', 302));
+    expect(redirectRes.status).toBe(302);
+    expect(redirectRes.headers.get('Location')).toBe('https://nida-sync.buhmeed.com/privacy');
+    expect(redirectRes.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(redirectRes.headers.get('Referrer-Policy')).toBe('no-referrer');
+    expect(redirectRes.headers.get('X-Frame-Options')).toBe('DENY');
+
+    const healthRes = await worker.fetch(
+      new Request('https://nida-sync.buhmeed.com/health', { method: 'GET' }),
+      {
+        DB: {} as D1Database,
+        USER_SYNC: {} as DurableObjectNamespace,
+        JWT_SECRET: 'test-secret-key-32-bytes-minimum-value'
+      }
+    );
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(healthRes.headers.get('Referrer-Policy')).toBe('no-referrer');
+    expect(healthRes.headers.get('X-Frame-Options')).toBe('DENY');
+
+    const wsUpgrade = {
+      status: 101,
+      headers: new Headers()
+    } as unknown as Response;
+    const preserved = withSecurityHeaders(wsUpgrade);
+    expect(preserved).toBe(wsUpgrade);
+    expect(preserved.headers.get('X-Content-Type-Options')).toBeNull();
+    expect(preserved.headers.get('Referrer-Policy')).toBeNull();
+    expect(preserved.headers.get('X-Frame-Options')).toBeNull();
   });
 });

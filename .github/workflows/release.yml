@@ -131,4 +131,8 @@ jobs:
           TAG: v${{ needs.preflight.outputs.version }}
         run: |
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qx 'latest.json'
+          mkdir -p release-assets
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release-assets --pattern '*.exe' --pattern '*.msi' --pattern '*.apk' --pattern '*.dmg' --pattern '*.AppImage' --pattern '*.deb'
+          (cd release-assets && sha256sum * > ../SHA256SUMS.txt)
+          gh release upload "$TAG" SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --clobber
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false

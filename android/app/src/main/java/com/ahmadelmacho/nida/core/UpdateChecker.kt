@@ -13,8 +13,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 data class UpdateInfo(
@@ -24,7 +26,9 @@ data class UpdateInfo(
     val notes: String?,
     val releaseUrl: String,
     val apkDownloadUrl: String?,
-    val apkSizeBytes: Long?
+    val apkSizeBytes: Long?,
+    val apkAssetName: String? = null,
+    val checksumsUrl: String? = null
 )
 
 data class UpdateUiState(
@@ -56,8 +60,13 @@ object UpdateChecker {
     private const val RELEASE_API = "https://api.github.com/repos/Ahmadelmacho/nida/releases/latest"
     const val RELEASES_PAGE = "https://github.com/Ahmadelmacho/nida/releases/latest"
     private const val DOWNLOAD_PREFIX = "https://github.com/Ahmadelmacho/nida/releases/download/"
+    private const val CHECKSUMS_ASSET_NAME = "SHA256SUMS.txt"
+    private const val MAX_CHECKSUMS_BYTES = 64L * 1024L
     private const val MAX_APK_BYTES = 150L * 1024L * 1024L
     private const val PROGRESS_STEP_MS = 100L
+    private val SHA256_HEX_REGEX = Regex("^[0-9a-fA-F]{64}$")
+    private val CHECKSUM_LINE_REGEX = Regex("^([0-9a-fA-F]{64})[ \\t]+\\*?(.+)$")
+    private val HEX_CHARS = "0123456789abcdef".toCharArray()
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -113,6 +122,78 @@ object UpdateChecker {
                 isVerifiedApkUrl(asset.browserDownloadUrl)
         }
 
+    internal fun pickChecksumsAsset(assets: List<GithubAssetDto>): GithubAssetDto? =
+        assets.firstOrNull { asset ->
+            asset.name == CHECKSUMS_ASSET_NAME &&
+                !asset.name.contains('/') &&
+                !asset.name.contains('\\') &&
+                isVerifiedApkUrl(asset.browserDownloadUrl)
+        }
+
+    fun parseSha256ForAsset(checksumsText: String, assetName: String): String? {
+        val targetName = assetName.trim()
+        if (targetName.isEmpty()) {
+            return null
+        }
+        for (rawLine in checksumsText.lineSequence()) {
+            val line = rawLine.trim().removePrefix("\uFEFF")
+            if (line.isEmpty() || line.startsWith("#")) {
+                continue
+            }
+            val match = CHECKSUM_LINE_REGEX.matchEntire(line) ?: continue
+            val digest = match.groupValues[1].lowercase()
+            val candidatePath = match.groupValues[2].trim()
+            val candidateName = candidatePath.substringAfterLast('/').substringAfterLast('\\')
+            if (candidateName == targetName) {
+                return digest
+            }
+        }
+        return null
+    }
+
+    internal fun bytesToHex(bytes: ByteArray): String {
+        val out = CharArray(bytes.size * 2)
+        for (i in bytes.indices) {
+            val value = bytes[i].toInt() and 0xFF
+            out[i * 2] = HEX_CHARS[value ushr 4]
+            out[i * 2 + 1] = HEX_CHARS[value and 0x0F]
+        }
+        return String(out)
+    }
+
+    private fun fetchChecksumsText(checksumsUrl: String, currentVersion: String): String {
+        require(isVerifiedApkUrl(checksumsUrl)) { "Unverified update checksum address." }
+        val request = Request.Builder()
+            .url(checksumsUrl)
+            .header("User-Agent", "Nida-Android/$currentVersion")
+            .build()
+        client.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IllegalStateException("Could not verify update checksums (${response.code}).")
+            }
+            val body = response.body ?: throw IllegalStateException("Empty update checksums response.")
+            val contentLength = body.contentLength()
+            if (contentLength > MAX_CHECKSUMS_BYTES) {
+                throw IllegalStateException("Update checksums file is larger than expected.")
+            }
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(4 * 1024)
+            var totalRead = 0L
+            body.byteStream().use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    totalRead += read
+                    if (totalRead > MAX_CHECKSUMS_BYTES) {
+                        throw IllegalStateException("Update checksums file exceeded the size limit.")
+                    }
+                    out.write(buffer, 0, read)
+                }
+            }
+            return String(out.toByteArray(), Charsets.UTF_8)
+        }
+    }
+
     suspend fun checkForUpdate(currentVersion: String): Result<UpdateInfo> = withContext(Dispatchers.IO) {
         runCatching {
             val request = Request.Builder()
@@ -141,6 +222,7 @@ object UpdateChecker {
                 val latest = normalizeVersion(release.tagName)
                 val available = isNewerVersion(currentVersion, latest)
                 val asset = if (available) pickApkAsset(release.assets) else null
+                val checksumsAsset = if (available && asset != null) pickChecksumsAsset(release.assets) else null
                 val releaseUrl = release.htmlUrl
                     ?.takeIf { it.startsWith("https://github.com/Ahmadelmacho/nida") }
                     ?: RELEASES_PAGE
@@ -151,7 +233,9 @@ object UpdateChecker {
                     notes = if (available) release.body?.trim()?.takeIf { it.isNotEmpty() } else null,
                     releaseUrl = releaseUrl,
                     apkDownloadUrl = asset?.browserDownloadUrl,
-                    apkSizeBytes = asset?.size
+                    apkSizeBytes = asset?.size,
+                    apkAssetName = asset?.name,
+                    checksumsUrl = checksumsAsset?.browserDownloadUrl
                 )
             }
         }
@@ -162,10 +246,27 @@ object UpdateChecker {
         downloadUrl: String,
         version: String,
         currentVersion: String,
+        apkAssetName: String? = null,
+        checksumsUrl: String? = null,
+        expectedSha256: String? = null,
         onProgress: (downloaded: Long, total: Long?, percent: Int?) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             require(isVerifiedApkUrl(downloadUrl)) { "Unverified update download address." }
+            val resolvedExpectedSha256 = when {
+                !expectedSha256.isNullOrBlank() -> {
+                    val normalized = expectedSha256.trim().lowercase()
+                    require(SHA256_HEX_REGEX.matches(normalized)) { "Invalid update checksum." }
+                    normalized
+                }
+                !checksumsUrl.isNullOrBlank() -> {
+                    val assetName = apkAssetName?.takeIf { it.isNotBlank() }
+                        ?: downloadUrl.substringAfterLast('/').substringBefore('?')
+                    val checksumsText = fetchChecksumsText(checksumsUrl, currentVersion)
+                    parseSha256ForAsset(checksumsText, assetName)
+                }
+                else -> null
+            }
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
             dir.listFiles()?.forEach { old -> runCatching { old.delete() } }
             val safeVersion = version.filter { it.isLetterOrDigit() || it == '.' || it == '-' || it == '_' }
@@ -191,6 +292,7 @@ object UpdateChecker {
                 var downloaded = 0L
                 var lastEmit = 0L
                 val buffer = ByteArray(16 * 1024)
+                val digest = MessageDigest.getInstance("SHA-256")
                 try {
                     body.byteStream().use { input ->
                         FileOutputStream(partFile).use { output ->
@@ -202,6 +304,7 @@ object UpdateChecker {
                                     throw IllegalStateException("The update package exceeded the size limit.")
                                 }
                                 output.write(buffer, 0, read)
+                                digest.update(buffer, 0, read)
                                 val now = System.currentTimeMillis()
                                 if (now - lastEmit >= PROGRESS_STEP_MS) {
                                     val pct = total?.let { ((downloaded * 100L) / it).toInt().coerceIn(0, 100) }
@@ -210,6 +313,12 @@ object UpdateChecker {
                                 }
                             }
                             output.flush()
+                        }
+                    }
+                    if (resolvedExpectedSha256 != null) {
+                        val actualSha256 = bytesToHex(digest.digest())
+                        if (actualSha256 != resolvedExpectedSha256) {
+                            throw IllegalStateException("Downloaded update failed integrity verification.")
                         }
                     }
                 } catch (error: Exception) {

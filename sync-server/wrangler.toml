@@ -1,7 +1,6 @@
 name = "nida-sync"
 main = "src/index.ts"
 compatibility_date = "2025-05-01"
-account_id = "7360752c5014044911eb019486eb5ecb"
 
 routes = [
   { pattern = "nida-sync.buhmeed.com", custom_domain = true }
