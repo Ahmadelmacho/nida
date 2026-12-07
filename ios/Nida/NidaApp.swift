@@ -80,7 +80,6 @@ struct NidaApp: App {
 
     init() {
         UNUserNotificationCenter.current().delegate = notificationDelegate
-        Self.scheduleBackgroundRefresh()
     }
 
     var body: some Scene {
