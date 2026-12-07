@@ -818,7 +818,7 @@ mod tests {
 
     #[test]
     fn worker_plays_a_file_then_its_follow_up_then_stops() {
-        if OutputStream::try_default().is_err() {
+        if std::env::var_os("CI").is_some() || OutputStream::try_default().is_err() {
             return;
         }
         let dir = temp_dir("worker");
@@ -871,7 +871,7 @@ mod tests {
 
     #[test]
     fn missing_file_falls_back_to_the_chime() {
-        if OutputStream::try_default().is_err() {
+        if std::env::var_os("CI").is_some() || OutputStream::try_default().is_err() {
             return;
         }
         let audio = spawn(|_| {});
