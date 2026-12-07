@@ -62,8 +62,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             &item("open", "Open Nida")?,
             &item("tracker", "Prayer Tracker")?,
             &item("calendar", "Calendar & Occasions")?,
-            &item("voices", "Voices")?,
-            &item("preferences", "Preferences")?,
+            &item("settings", "Settings")?,
             &PredefinedMenuItem::separator(app)?,
             &item("updates", "Check for Updates")?,
             &item("about", "About Nida (GitHub)")?,
@@ -96,12 +95,8 @@ pub fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
         "open" => navigate(app, "today"),
         "tracker" => navigate(app, "tracker"),
         "calendar" => navigate(app, "calendar"),
-        "voices" => navigate(app, "voices"),
-        "preferences" => navigate(app, "alerts"),
-        "updates" => {
-            navigate(app, "alerts");
-            check_updates(app.clone());
-        }
+        "settings" => navigate(app, "settings"),
+        "updates" => check_updates(app.clone()),
         "about" => {
             let _ = commands::open_external_url(REPO_URL.to_string());
         }
@@ -118,7 +113,7 @@ fn navigate(app: &AppHandle, tab: &str) {
 pub fn update_message(status: &UpdateStatus) -> String {
     match &status.latest_version {
         Some(version) if status.available => {
-            format!("Nida {version} is available. Open Preferences to install it.")
+            format!("Nida {version} is available. Open Settings to install it.")
         }
         _ => status
             .notes
@@ -320,10 +315,11 @@ mod tests {
             current_version: "0.1.0".to_string(),
             latest_version: Some("0.2.0".to_string()),
             notes: Some("Release notes".to_string()),
+            ..UpdateStatus::default()
         };
         assert_eq!(
             update_message(&status),
-            "Nida 0.2.0 is available. Open Preferences to install it."
+            "Nida 0.2.0 is available. Open Settings to install it."
         );
         status.available = false;
         status.latest_version = None;

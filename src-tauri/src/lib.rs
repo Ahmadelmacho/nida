@@ -6,8 +6,10 @@ pub mod occasions;
 pub mod prayer;
 pub mod scheduler;
 pub mod settings;
+pub mod sync;
 pub mod tracker;
 pub mod tray;
+pub mod updater;
 pub mod windows_platform;
 
 use models::AppSettings;
@@ -27,6 +29,7 @@ pub struct AppState {
     pub snoozed: Mutex<Vec<scheduler::Snoozed>>,
     pub dirty: AtomicBool,
     pub audio: audio::AudioHandle,
+    pub sync: Arc<sync::SyncEngine>,
 }
 
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -52,6 +55,8 @@ pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     let hidden = starts_hidden(&settings, &args);
     let (fired, muted) = scheduler::load_memory();
+    let sync_engine = sync::SyncEngine::new();
+    let sync_for_setup = sync_engine.clone();
 
     tauri::Builder::default()
         .manage(AppState {
@@ -63,6 +68,7 @@ pub fn run() {
             snoozed: Mutex::new(Vec::new()),
             dirty: AtomicBool::new(false),
             audio,
+            sync: sync_engine,
         })
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             tray::focus_main_window(app);
@@ -86,6 +92,7 @@ pub fn run() {
                 let _ = watcher.run_on_main_thread(move || tray::rebuild_tray(&app));
             });
             scheduler::start(handle.clone());
+            sync_for_setup.start_background(handle.clone());
             if !hidden {
                 tray::focus_main_window(&handle);
             }
@@ -135,7 +142,17 @@ pub fn run() {
             commands::hide_tray_window,
             commands::check_for_updates,
             commands::install_update,
+            commands::restart_app,
             commands::save_csv_file,
+            commands::get_sync_state,
+            commands::start_email_sign_in,
+            commands::verify_email_sign_in,
+            commands::start_google_sign_in,
+            commands::cancel_google_sign_in,
+            commands::sync_now,
+            commands::sign_out,
+            commands::forget_remembered_account,
+            commands::delete_sync_account,
             commands::quit_app,
         ])
         .run(tauri::generate_context!())

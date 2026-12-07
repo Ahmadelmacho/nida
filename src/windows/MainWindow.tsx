@@ -1,22 +1,25 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AccountModal } from '../components/AccountModal';
 import { ContextMenu, shouldBypassContextMenu } from '../components/ContextMenu';
 import type { ContextMenuEntry } from '../components/ContextMenu';
 import { OnboardingSheet } from '../components/OnboardingSheet';
 import { TitleBar } from '../components/TitleBar';
-import { useAudio, useSchedule, useSettings, useTheme, useVoices } from '../lib/hooks';
+import { UpdateModal } from '../components/UpdateModal';
+import { errorMessage } from '../lib/format';
+import { useAudio, useSchedule, useSettings, useSync, useTheme, useVoices } from '../lib/hooks';
 import { useTabShortcuts, useZoom } from '../lib/shortcuts';
-import { TABS } from '../lib/tabs';
-import type { TabId } from '../lib/tabs';
-import { nida, onNavigate, onUpdateStatus, openExternalUrl } from '../lib/tauri';
-import type { UpdateStatus } from '../types/nida';
-import { AlertsView } from '../views/AlertsView';
+import { TABS, resolveNavigationTarget } from '../lib/tabs';
+import type { SettingsSectionId, TabId } from '../lib/tabs';
+import { nida, onNavigate, onUpdateProgress, onUpdateStatus, openExternalUrl } from '../lib/tauri';
+import { IDLE_UPDATE_INSTALL, formatProgressLabel, updateSummary } from '../lib/updates';
+import type { UpdateCheck, UpdateInstallState } from '../lib/updates';
 import { CalendarView } from '../views/CalendarView';
-import { LocationView } from '../views/LocationView';
+import { SettingsView } from '../views/SettingsView';
 import { TodayView } from '../views/TodayView';
 import TrackerView from '../views/TrackerView';
-import { VoicesView } from '../views/VoicesView';
 
 const GITHUB_URL = 'https://github.com/Ahmadelmacho/nida';
+const TOAST_AUTO_DISMISS_MS = 6000;
 
 function localDateIso(): string {
   const now = new Date();
@@ -30,19 +33,93 @@ export function MainWindow() {
   const { settings, error: settingsError, update, reload, sync } = useSettings(refresh);
   const { audio, error: audioError, preview, testAdhan, stop } = useAudio();
   const voicesState = useVoices(sync);
+  const syncController = useSync();
   const mode = useTheme(settings?.theme);
   const [tab, setTab] = useState<TabId>('today');
-  const [autoUpdateStatus, setAutoUpdateStatus] = useState<UpdateStatus | null>(null);
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionId>('general');
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [updateCheck, setUpdateCheck] = useState<UpdateCheck>({ phase: 'idle' });
+  const [updateInstall, setUpdateInstall] = useState<UpdateInstallState>(IDLE_UPDATE_INSTALL);
+  const [updateToastOpen, setUpdateToastOpen] = useState(false);
+  const [toastFocused, setToastFocused] = useState(false);
+  const checkSeqRef = useRef(0);
+  const installBusyRef = useRef(false);
   const [menu, setMenu] = useState({ open: false, x: 0, y: 0 });
   const { zoom, resetZoom } = useZoom('main');
   const settingsLoaded = settings !== null;
   const showOnboarding = settings !== null && !settings.onboarded;
   const showNav = settings !== null && !showOnboarding;
 
-  useTabShortcuts(tab, setTab, !showOnboarding);
+  useTabShortcuts(tab, setTab, !showOnboarding && !accountOpen && !updateModalOpen && !menu.open);
 
-  useEffect(() => onNavigate((nextTab) => setTab(nextTab)), []);
-  useEffect(() => onUpdateStatus((status) => setAutoUpdateStatus(status)), []);
+  useEffect(
+    () =>
+      onNavigate((target) => {
+        const destination = resolveNavigationTarget(target);
+        setTab(destination.tab);
+        if (destination.settingsSection) {
+          setSettingsSection(destination.settingsSection);
+        }
+      }),
+    []
+  );
+
+  useEffect(
+    () =>
+      onUpdateStatus((status) => {
+        checkSeqRef.current += 1;
+        setUpdateCheck({ phase: 'done', status });
+        if (!installBusyRef.current) {
+          setUpdateInstall(IDLE_UPDATE_INSTALL);
+        }
+        setUpdateToastOpen(true);
+      }),
+    []
+  );
+
+  useEffect(
+    () =>
+      onUpdateProgress((progress) => {
+        setUpdateInstall((current) =>
+          current.busy ? { ...current, progress, note: formatProgressLabel(progress) } : current
+        );
+      }),
+    []
+  );
+
+  useEffect(() => {
+    if (
+      !updateToastOpen ||
+      toastFocused ||
+      updateCheck.phase !== 'done' ||
+      updateCheck.status.available ||
+      updateInstall.busy
+    ) {
+      return;
+    }
+    let timer: number | undefined;
+    const arm = (): void => {
+      if (document.hidden) {
+        return;
+      }
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setUpdateToastOpen(false), TOAST_AUTO_DISMISS_MS);
+    };
+    const onVisibility = (): void => {
+      if (document.hidden) {
+        window.clearTimeout(timer);
+      } else {
+        arm();
+      }
+    };
+    arm();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [toastFocused, updateCheck, updateInstall.busy, updateToastOpen]);
 
   useEffect(() => {
     const handleContextMenu = (event: MouseEvent): void => {
@@ -57,15 +134,22 @@ export function MainWindow() {
   }, []);
 
   useEffect(() => {
-    if (!settings?.autoCheckUpdates) {
+    if (!settings?.autoCheckUpdates || installBusyRef.current) {
       return;
     }
     let cancelled = false;
+    const seq = ++checkSeqRef.current;
     nida
       .checkForUpdates()
       .then((status) => {
-        if (!cancelled) {
-          setAutoUpdateStatus(status);
+        if (!cancelled && seq === checkSeqRef.current) {
+          setUpdateCheck({ phase: 'done', status });
+          if (!installBusyRef.current) {
+            setUpdateInstall(IDLE_UPDATE_INSTALL);
+          }
+          if (status.available) {
+            setUpdateToastOpen(true);
+          }
         }
       })
       .catch(() => undefined);
@@ -82,12 +166,84 @@ export function MainWindow() {
     update({ theme: mode === 'dark' ? 'light' : 'dark' });
   }, [mode, update]);
 
-  const triggerUpdateCheck = useCallback(() => {
-    setTab('alerts');
+  const checkForUpdates = useCallback((showToast: boolean) => {
+    if (installBusyRef.current) {
+      if (showToast) {
+        setUpdateToastOpen(true);
+      }
+      return;
+    }
+    const seq = ++checkSeqRef.current;
+    setUpdateCheck({ phase: 'checking' });
+    setUpdateInstall(IDLE_UPDATE_INSTALL);
+    if (showToast) {
+      setUpdateToastOpen(true);
+    }
     nida
       .checkForUpdates()
-      .then(setAutoUpdateStatus)
-      .catch(() => undefined);
+      .then((status) => {
+        if (seq === checkSeqRef.current) {
+          setUpdateCheck({ phase: 'done', status });
+        }
+      })
+      .catch((cause) => {
+        if (seq === checkSeqRef.current) {
+          setUpdateCheck({
+            phase: 'failed',
+            message: errorMessage(cause, 'The update check did not finish. Check your connection and try again.')
+          });
+        }
+      });
+  }, []);
+
+  const triggerUpdateCheck = useCallback(() => {
+    checkForUpdates(true);
+  }, [checkForUpdates]);
+
+  const installUpdate = useCallback(() => {
+    if (installBusyRef.current) {
+      return;
+    }
+    installBusyRef.current = true;
+    setUpdateInstall({
+      busy: true,
+      installed: false,
+      restartRequired: false,
+      note: 'Downloading update…',
+      failed: false,
+      progress: { phase: 'downloading', downloadedBytes: 0, totalBytes: null, percent: null }
+    });
+    nida
+      .installUpdate()
+      .then((outcome) => {
+        installBusyRef.current = false;
+        const launched = outcome?.mode === 'installer_launched';
+        setUpdateInstall({
+          busy: false,
+          installed: true,
+          restartRequired: !launched,
+          note: launched
+            ? 'Installer opened. Follow the prompt to finish updating.'
+            : 'The update is installed. Restart Nida to use it.',
+          failed: false,
+          progress: null
+        });
+      })
+      .catch((cause) => {
+        installBusyRef.current = false;
+        setUpdateInstall({
+          busy: false,
+          installed: false,
+          restartRequired: false,
+          note: errorMessage(cause, 'The update was not installed. Check your connection and try again.'),
+          failed: true,
+          progress: null
+        });
+      });
+  }, []);
+
+  const restartApp = useCallback(() => {
+    nida.restartApp().catch(() => undefined);
   }, []);
 
   const problems = [settingsError, scheduleError, audioError, voicesState.voices ? voicesState.error : null].filter(
@@ -97,6 +253,7 @@ export function MainWindow() {
     ? [settings.location.city, schedule?.hijriLabel].filter(Boolean).join(' · ')
     : '';
   const todayIso = schedule?.dateIso ?? localDateIso();
+  const updateStatus = updateCheck.phase === 'done' ? updateCheck.status : null;
 
   const contextItems = useMemo<ContextMenuEntry[]>(() => {
     const entries: ContextMenuEntry[] = [];
@@ -138,6 +295,12 @@ export function MainWindow() {
     }
     entries.push(
       { type: 'divider', id: 'div-meta' },
+      {
+        type: 'item',
+        id: 'open-account',
+        label: syncController.syncState.signedIn ? 'Account & Sync' : 'Sign in to Sync',
+        onSelect: () => setAccountOpen(true)
+      },
       { type: 'item', id: 'check-updates', label: 'Check for updates', onSelect: triggerUpdateCheck },
       {
         type: 'item',
@@ -149,7 +312,20 @@ export function MainWindow() {
       }
     );
     return entries;
-  }, [audio.isPlaying, mode, resetZoom, schedule?.nextPrayer?.id, showNav, stop, tab, testAdhan, toggleTheme, triggerUpdateCheck, zoom]);
+  }, [
+    audio.isPlaying,
+    mode,
+    resetZoom,
+    schedule?.nextPrayer?.id,
+    showNav,
+    stop,
+    syncController.syncState.signedIn,
+    tab,
+    testAdhan,
+    toggleTheme,
+    triggerUpdateCheck,
+    zoom
+  ]);
 
   const renderView = () => {
     if (!settings) {
@@ -175,26 +351,12 @@ export function MainWindow() {
           audio={audio}
           onPreview={preview}
           onStop={stop}
+          onOpenAccount={() => setAccountOpen(true)}
         />
       );
     }
     if (tab === 'tracker') {
       return <TrackerView todayIso={todayIso} />;
-    }
-    if (tab === 'voices') {
-      return (
-        <VoicesView
-          settings={settings}
-          updateSettings={update}
-          voicesState={voicesState}
-          audio={audio}
-          onPreview={preview}
-          onStop={stop}
-        />
-      );
-    }
-    if (tab === 'alerts') {
-      return <AlertsView settings={settings} updateSettings={update} autoUpdateStatus={autoUpdateStatus} />;
     }
     if (tab === 'calendar') {
       return (
@@ -204,8 +366,27 @@ export function MainWindow() {
         />
       );
     }
-    if (tab === 'location') {
-      return <LocationView settings={settings} updateSettings={update} schedule={schedule} />;
+    if (tab === 'settings') {
+      return (
+        <SettingsView
+          section={settingsSection}
+          onSectionChange={setSettingsSection}
+          settings={settings}
+          updateSettings={update}
+          schedule={schedule}
+          voicesState={voicesState}
+          audio={audio}
+          onPreview={preview}
+          onStop={stop}
+          syncState={syncController.syncState}
+          onOpenAccount={() => setAccountOpen(true)}
+          updateCheck={updateCheck}
+          updateInstall={updateInstall}
+          onCheckUpdates={() => checkForUpdates(false)}
+          onInstallUpdate={installUpdate}
+          onRestartApp={restartApp}
+        />
+      );
     }
     if (!schedule) {
       return (
@@ -245,6 +426,13 @@ export function MainWindow() {
         placeLabel={placeLabel}
         mode={mode}
         onToggleTheme={toggleTheme}
+        syncState={syncController.syncState}
+        onOpenAccount={() => setAccountOpen(true)}
+        availableUpdateVersion={updateStatus?.available ? updateStatus.latestVersion ?? 'new' : null}
+        onOpenUpdate={() => {
+          setUpdateModalOpen(true);
+          setUpdateToastOpen(false);
+        }}
       />
       <main className="app-main">
         {problems.length > 0 && (
@@ -258,7 +446,96 @@ export function MainWindow() {
         )}
         <div key={showOnboarding ? 'onboarding' : tab}>{renderView()}</div>
       </main>
+      {updateToastOpen && (
+        <aside
+          className="update-toast"
+          aria-label="Update status"
+          onFocus={() => setToastFocused(true)}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              setToastFocused(false);
+            }
+          }}
+        >
+          <div className="update-toast-copy" role="status" aria-live="polite">
+            {updateCheck.phase === 'failed' || updateInstall.failed ? (
+              <strong role="alert" className="field-error">
+                {updateInstall.note || updateSummary(updateCheck)}
+              </strong>
+            ) : (
+              <strong>{updateInstall.note || updateSummary(updateCheck)}</strong>
+            )}
+            {updateInstall.busy && (
+              <div className="update-progress-track update-toast-progress" aria-hidden="true">
+                <div
+                  className={
+                    updateInstall.progress?.percent == null
+                      ? 'update-progress-fill update-progress-indeterminate'
+                      : 'update-progress-fill'
+                  }
+                  style={
+                    updateInstall.progress?.percent == null
+                      ? undefined
+                      : { width: `${updateInstall.progress.percent}%` }
+                  }
+                />
+              </div>
+            )}
+            {!updateInstall.note && updateStatus?.notes && <p className="muted-text">{updateStatus.notes}</p>}
+          </div>
+          <div className="update-toast-actions">
+            {updateInstall.installed && updateInstall.restartRequired ? (
+              <button type="button" className="btn btn-primary" onClick={restartApp}>
+                Restart now
+              </button>
+            ) : updateStatus?.available && !updateInstall.installed ? (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={updateInstall.busy}
+                onClick={installUpdate}
+              >
+                {updateInstall.busy ? 'Updating…' : 'Install'}
+              </button>
+            ) : null}
+            {updateStatus?.available && (
+              <button
+                type="button"
+                className="btn btn-quiet"
+                onClick={() => {
+                  setUpdateModalOpen(true);
+                  setUpdateToastOpen(false);
+                }}
+              >
+                Details
+              </button>
+            )}
+            {updateCheck.phase === 'failed' && !updateInstall.busy && (
+              <button type="button" className="btn btn-quiet" onClick={triggerUpdateCheck}>
+                Retry
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-quiet"
+              aria-label="Dismiss update notification"
+              onClick={() => setUpdateToastOpen(false)}
+            >
+              Dismiss
+            </button>
+          </div>
+        </aside>
+      )}
       <ContextMenu open={menu.open} x={menu.x} y={menu.y} items={contextItems} onClose={closeMenu} />
+      <AccountModal open={accountOpen} onClose={() => setAccountOpen(false)} sync={syncController} />
+      <UpdateModal
+        open={updateModalOpen}
+        onClose={() => setUpdateModalOpen(false)}
+        status={updateStatus}
+        install={updateInstall}
+        onInstall={installUpdate}
+        onRestart={restartApp}
+      />
     </div>
   );
 }

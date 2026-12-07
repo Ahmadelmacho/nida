@@ -11,9 +11,18 @@ interface OnboardingSheetProps {
   audio: AudioPlaybackState;
   onPreview: (voiceId: string) => void;
   onStop: () => void;
+  onOpenAccount?: () => void;
 }
 
-export function OnboardingSheet({ settings, updateSettings, voices, audio, onPreview, onStop }: OnboardingSheetProps) {
+export function OnboardingSheet({
+  settings,
+  updateSettings,
+  voices,
+  audio,
+  onPreview,
+  onStop,
+  onOpenAccount
+}: OnboardingSheetProps) {
   const [step, setStep] = useState<1 | 2>(1);
   const { location } = settings;
   const choices = (voices ?? []).filter(
@@ -67,6 +76,11 @@ export function OnboardingSheet({ settings, updateSettings, voices, audio, onPre
             <button type="button" className="btn btn-primary" onClick={() => setStep(2)}>
               Continue to voice
             </button>
+            {onOpenAccount && (
+              <button type="button" className="btn btn-quiet" onClick={onOpenAccount}>
+                Already have an account? Sign in
+              </button>
+            )}
           </div>
         </div>
       ) : (
@@ -105,7 +119,7 @@ export function OnboardingSheet({ settings, updateSettings, voices, audio, onPre
             />
           </div>
           {voices !== null && choices.length === 0 && (
-            <p className="notice">No voices are installed yet. You can add one later on the Voices screen.</p>
+            <p className="notice">No voices are installed yet. You can add one later in Settings → Voices.</p>
           )}
           <div className="onboarding-actions">
             <button type="button" className="btn" onClick={() => setStep(1)}>

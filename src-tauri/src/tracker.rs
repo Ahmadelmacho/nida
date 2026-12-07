@@ -15,12 +15,60 @@ pub fn get_range(from: &str, to: &str) -> Result<TrackerRange, String> {
     get_range_in(&tracker_path(), from, to)
 }
 
+pub fn get_all() -> Result<Vec<TrackerEntry>, String> {
+    get_all_in(&tracker_path())
+}
+
+pub fn get_all_in(path: &Path) -> Result<Vec<TrackerEntry>, String> {
+    let _guard = crate::lock(&FILE_LOCK);
+    let mut entries = load(path)?;
+    sort(&mut entries);
+    Ok(entries)
+}
+
 pub fn set_mark(
     date_iso: &str,
     prayer_id: PrayerId,
     status: Option<PrayerMark>,
 ) -> Result<Option<TrackerEntry>, String> {
     set_mark_in(&tracker_path(), date_iso, prayer_id, status)
+}
+
+pub fn set_marks_bulk(updates: &[(String, PrayerId, Option<PrayerMark>)]) -> Result<(), String> {
+    set_marks_bulk_in(&tracker_path(), updates)
+}
+
+pub fn set_marks_bulk_in(
+    path: &Path,
+    updates: &[(String, PrayerId, Option<PrayerMark>)],
+) -> Result<(), String> {
+    if updates.is_empty() {
+        return Ok(());
+    }
+    for (date_iso, prayer_id, _) in updates {
+        check_date(date_iso)?;
+        if *prayer_id == PrayerId::Sunrise {
+            return Err(
+                "Sunrise is not a prayer. You can mark only Fajr, Dhuhr, Asr, Maghrib and Isha."
+                    .to_string(),
+            );
+        }
+    }
+    let _guard = crate::lock(&FILE_LOCK);
+    let mut entries = load(path)?;
+    for (date_iso, prayer_id, status) in updates {
+        entries.retain(|entry| !(entry.date_iso == *date_iso && entry.prayer_id == *prayer_id));
+        if let Some(mark) = status {
+            entries.push(TrackerEntry {
+                date_iso: date_iso.clone(),
+                prayer_id: *prayer_id,
+                status: *mark,
+            });
+        }
+    }
+    sort(&mut entries);
+    let json = serde_json::to_vec_pretty(&entries).map_err(|error| error.to_string())?;
+    crate::settings::write_atomic(path, &json)
 }
 
 fn check_date(date_iso: &str) -> Result<(), String> {

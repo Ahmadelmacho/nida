@@ -14,6 +14,7 @@ interface VoicesViewProps {
   audio: AudioPlaybackState;
   onPreview: (voiceId: string) => void;
   onStop: () => void;
+  embedded?: boolean;
 }
 
 type VoiceKind = VoiceCatalogItem['kind'];
@@ -43,7 +44,15 @@ function fileStem(path: string): string {
   return dot > 0 ? fileName.slice(0, dot) : fileName;
 }
 
-export function VoicesView({ settings, updateSettings, voicesState, audio, onPreview, onStop }: VoicesViewProps) {
+export function VoicesView({
+  settings,
+  updateSettings,
+  voicesState,
+  audio,
+  onPreview,
+  onStop,
+  embedded = false
+}: VoicesViewProps) {
   const { voices, progress, load, download, remove, importCustom } = voicesState;
   const online = useOnline();
   const [filter, setFilter] = useState<FilterId>('all');
@@ -52,7 +61,7 @@ export function VoicesView({ settings, updateSettings, voicesState, audio, onPre
 
   if (!voices) {
     return (
-      <div className="screen">
+      <div className={embedded ? 'settings-subscreen' : 'screen'}>
         <div className="state-panel" role="status">
           <strong>{voicesState.error ? 'The voice list did not load' : 'Reading the voice list'}</strong>
           {voicesState.error && (
@@ -103,8 +112,8 @@ export function VoicesView({ settings, updateSettings, voicesState, audio, onPre
   };
 
   return (
-    <div className="screen">
-      <h1 className="screen-title">Voices</h1>
+    <div className={embedded ? 'settings-subscreen' : 'screen'}>
+      {!embedded && <h1 className="screen-title">Voices</h1>}
       <p className="screen-lede">Pick the muezzin for each call, and preview any voice before you use it.</p>
 
       <div className="assignment-row">

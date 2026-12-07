@@ -35,13 +35,17 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -65,10 +69,12 @@ import com.ahmadelmacho.nida.model.CalculationMethodId
 import com.ahmadelmacho.nida.model.LocationConfig
 import com.ahmadelmacho.nida.model.NidaController
 import com.ahmadelmacho.nida.model.NidaUiState
+import com.ahmadelmacho.nida.ui.components.AccountSyncCard
 import com.ahmadelmacho.nida.ui.theme.LocalNidaPalette
 import com.ahmadelmacho.nida.ui.theme.NidaTextStyles
 import com.ahmadelmacho.nida.ui.theme.formatCoordinates
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OnboardingScreen(
     state: NidaUiState,
@@ -83,6 +89,7 @@ fun OnboardingScreen(
     var step by rememberSaveable { mutableIntStateOf(1) }
     var cityQuery by rememberSaveable { mutableStateOf("") }
     var methodSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var signInSheetOpen by rememberSaveable { mutableStateOf(false) }
 
     BackHandler(enabled = step == 2) {
         controller.stopAudio()
@@ -365,6 +372,17 @@ fun OnboardingScreen(
                     )
                 }
                 HorizontalDivider(color = palette.border)
+                Spacer(modifier = Modifier.height(14.dp))
+                TextButton(
+                    onClick = { signInSheetOpen = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Already have a Nida account? Sign in to sync",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = palette.accent
+                    )
+                }
             } else {
                 Text(
                     text = "Preview adhan voices and alerts",
@@ -537,5 +555,33 @@ fun OnboardingScreen(
             },
             onDismiss = { methodSheetOpen = false }
         )
+    }
+
+    if (signInSheetOpen) {
+        ModalBottomSheet(
+            onDismissRequest = { signInSheetOpen = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = palette.bg
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Sign in to Nida",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = palette.ink
+                )
+                AccountSyncCard(
+                    syncState = state.syncState,
+                    controller = controller,
+                    onSignedIn = { signInSheetOpen = false }
+                )
+            }
+        }
     }
 }

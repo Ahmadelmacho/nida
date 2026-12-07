@@ -5,6 +5,7 @@ import type { ResolvedMode } from '../lib/hooks';
 import { TABS } from '../lib/tabs';
 import type { TabId } from '../lib/tabs';
 import { windowControls } from '../lib/tauri';
+import type { SyncStatePayload } from '../types/nida';
 
 export { TABS };
 export type { TabId };
@@ -16,9 +17,24 @@ interface TitleBarProps {
   placeLabel: string;
   mode: ResolvedMode;
   onToggleTheme: () => void;
+  syncState?: SyncStatePayload;
+  onOpenAccount?: () => void;
+  availableUpdateVersion?: string | null;
+  onOpenUpdate?: () => void;
 }
 
-export function TitleBar({ tab, onTabChange, showNav, placeLabel, mode, onToggleTheme }: TitleBarProps) {
+export function TitleBar({
+  tab,
+  onTabChange,
+  showNav,
+  placeLabel,
+  mode,
+  onToggleTheme,
+  syncState,
+  onOpenAccount,
+  availableUpdateVersion,
+  onOpenUpdate
+}: TitleBarProps) {
   const navRef = useRef<HTMLDivElement>(null);
   const activeIndex = Math.max(
     0,
@@ -91,6 +107,34 @@ export function TitleBar({ tab, onTabChange, showNav, placeLabel, mode, onToggle
           <p className="titlebar-place" data-tauri-drag-region>
             {placeLabel}
           </p>
+        )}
+        {availableUpdateVersion && onOpenUpdate && (
+          <button
+            type="button"
+            className="btn update-pill-btn"
+            aria-label={`Update to Nida ${availableUpdateVersion}`}
+            onClick={onOpenUpdate}
+          >
+            <span className="update-pill-dot" aria-hidden="true" />
+            <span>Update {availableUpdateVersion}</span>
+          </button>
+        )}
+        {onOpenAccount && (
+          <button
+            type="button"
+            className="btn account-trigger"
+            aria-label={syncState?.signedIn && syncState.user ? `Account: ${syncState.user.email}` : 'Sign in to sync'}
+            onClick={onOpenAccount}
+          >
+            {syncState?.signedIn && syncState.user ? (
+              <>
+                <span className={`sync-dot sync-dot-${syncState.status}`} aria-hidden="true" />
+                <span className="account-trigger-label">{syncState.user.email.split('@')[0]}</span>
+              </>
+            ) : (
+              'Sign in'
+            )}
+          </button>
         )}
         <button
           type="button"

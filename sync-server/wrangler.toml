@@ -1,0 +1,30 @@
+name = "nida-sync"
+main = "src/index.ts"
+compatibility_date = "2025-05-01"
+account_id = "7360752c5014044911eb019486eb5ecb"
+
+routes = [
+  { pattern = "nida-sync.buhmeed.com", custom_domain = true }
+]
+
+[vars]
+APP_NAME = "Nida"
+EMAIL_FROM = "Nida <nida@buhmeed.com>"
+DEV_MODE = "false"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nida-sync-db"
+database_id = "893e2a01-d6f7-4193-bebd-ef3f3bc8e32a"
+migrations_dir = "migrations"
+
+[[durable_objects.bindings]]
+name = "USER_SYNC"
+class_name = "UserSyncDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["UserSyncDO"]
+
+[triggers]
+crons = ["0 3 * * *"]

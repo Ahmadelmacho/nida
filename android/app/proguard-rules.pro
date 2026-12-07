@@ -1,2 +1,5 @@
 -keep class com.ahmadelmacho.nida.model.** { *; }
 -keepclassmembers class com.ahmadelmacho.nida.model.** { *; }
+-keep @kotlinx.serialization.Serializable class com.ahmadelmacho.nida.core.** { *; }
+-keepclassmembers @kotlinx.serialization.Serializable class com.ahmadelmacho.nida.core.** { *; }
+-keep class com.ahmadelmacho.nida.core.**$$serializer { *; }

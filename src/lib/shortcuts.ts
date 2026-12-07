@@ -121,14 +121,17 @@ export function useTabShortcuts(activeTab: TabId, setActiveTab: (tab: TabId) => 
       return;
     }
     const handleKey = (event: KeyboardEvent): void => {
-      if (event.altKey || event.metaKey) {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey) {
+        return;
+      }
+      if (document.querySelector('dialog[open], [role="menu"]')) {
         return;
       }
       if (event.key === 'Tab' && (event.ctrlKey || (event.shiftKey && !isEditableTarget(event.target)))) {
         event.preventDefault();
         event.stopPropagation();
         const index = TABS.findIndex((tab) => tab.id === activeTab);
-        const step = event.shiftKey ? -1 : 1;
+        const step = event.ctrlKey && event.shiftKey ? -1 : 1;
         setActiveTab(TABS[(index + step + TABS.length) % TABS.length].id);
         return;
       }

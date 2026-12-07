@@ -20,7 +20,6 @@ import type {
   UpdateStatus,
   VoiceCatalogItem
 } from '../types/nida';
-import { AlertsView } from '../views/AlertsView';
 import { CalendarView } from '../views/CalendarView';
 import { TrackerView } from '../views/TrackerView';
 
@@ -45,7 +44,14 @@ const freezeClockAtDubaiMorning = (): void => {
 };
 
 const openTab = async (label: string): Promise<void> => {
-  fireEvent.click(await screen.findByRole('button', { name: label }));
+  const nav = await screen.findByRole('navigation', { name: 'Sections' });
+  fireEvent.click(within(nav).getByRole('button', { name: label }));
+};
+
+const openSettingsSection = async (label: string): Promise<void> => {
+  await openTab('Settings');
+  const sections = await screen.findByRole('group', { name: 'Settings sections' });
+  fireEvent.click(within(sections).getByRole('button', { name: label }));
 };
 
 const loadedTodayPrayers = async (): Promise<HTMLElement> => {
@@ -211,16 +217,32 @@ describe('MainWindow', () => {
     expect((await nida.getTodaySchedule()).prayers.filter((prayer) => prayer.isMuted)).toEqual([]);
   });
 
-  it('opens the Qibla dialog with the bearing', async () => {
+  it('opens the Qibla dialog with the bearing and closes on outside click while blocking tab shortcuts', async () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: /^Qibla / }));
+    const dialog = screen.getByRole('dialog', { name: 'Qibla direction' });
+    expect(dialog).toHaveAttribute('open');
     expect(screen.getByRole('img', { name: /^Compass dial with the Qibla at / })).toBeInTheDocument();
     expect(screen.getByText('Bearing')).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+    expect(dialog).toHaveAttribute('open');
+    expect(screen.getByRole('region', { name: 'Next prayer' })).toBeInTheDocument();
+
+    const inner = dialog.querySelector('.qibla-dialog-inner');
+    expect(inner).not.toBeNull();
+    fireEvent.pointerDown(inner!);
+    fireEvent.click(dialog);
+    expect(dialog).toHaveAttribute('open');
+
+    fireEvent.pointerDown(dialog);
+    fireEvent.click(dialog);
+    await waitFor(() => expect(dialog).not.toHaveAttribute('open'));
   });
 
   it('switches voices, filters the list and saves the volume', async () => {
     render(<App />);
-    await openTab('Voices');
+    await openSettingsSection('Voices');
     const regular = await screen.findByLabelText('Regular adhan');
     fireEvent.change(regular, { target: { value: 'mishary_alafasy' } });
     await waitFor(async () => expect((await nida.getSettings()).regularVoiceId).toBe('mishary_alafasy'));
@@ -243,7 +265,7 @@ describe('MainWindow', () => {
 
   it('keeps an imported voice when a preference save is pending', async () => {
     render(<App />);
-    await openTab('Voices');
+    await openSettingsSection('Voices');
     fireEvent.change(await screen.findByLabelText(/Volume/), { target: { value: '40' } });
     await act(async () => {
       await nida.importCustomVoice('Home recording', 'regular', 'C:/adhan.ogg');
@@ -266,7 +288,7 @@ describe('MainWindow', () => {
     };
     vi.spyOn(nida, 'listVoices').mockResolvedValue([missing]);
     render(<App />);
-    await openTab('Voices');
+    await openSettingsSection('Voices');
     expect(await screen.findByRole('button', { name: 'The file for Lost recording is missing' })).toBeDisabled();
     expect(screen.getByText('File missing')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Download Lost recording' })).toBeNull();
@@ -275,7 +297,7 @@ describe('MainWindow', () => {
 
   it('previews and downloads a voice', async () => {
     render(<App />);
-    await openTab('Voices');
+    await openSettingsSection('Voices');
     fireEvent.click(await screen.findByRole('button', { name: 'Play Masjid an-Nabawi' }));
     expect(await screen.findByRole('button', { name: 'Stop Masjid an-Nabawi' })).toBeInTheDocument();
 
@@ -285,9 +307,9 @@ describe('MainWindow', () => {
     expect(await screen.findByRole('button', { name: 'Delete Masjid al-Aqsa' }, { timeout: 3000 })).toBeInTheDocument();
   });
 
-  it('updates alert rules and preferences from the Alerts table', async () => {
+  it('updates alert rules and preferences from Settings', async () => {
     render(<App />);
-    await openTab('Alerts');
+    await openSettingsSection('Alerts & General');
     const table = await screen.findByRole('table');
     expect(within(table).getAllByRole('row')).toHaveLength(7);
     expect(table.closest('.table-scroll-wrap')).not.toBeNull();
@@ -316,36 +338,74 @@ describe('MainWindow', () => {
     fireEvent.change(screen.getByLabelText('Isha offset in minutes'), { target: { value: '99' } });
     expect(screen.getByLabelText('Isha offset in minutes')).toHaveAttribute('aria-invalid', 'true');
 
+    await openSettingsSection('Updates & About');
     fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
     expect(await screen.findByText('Nida 0.1.0 is up to date.')).toBeInTheDocument();
   });
 
-  it('shows a newer update status after a manual check', async () => {
-    const view = (auto: UpdateStatus | null) => (
-      <AlertsView settings={createDefaultSettings()} updateSettings={() => undefined} autoUpdateStatus={auto} />
-    );
-    const { rerender } = render(view(null));
-    expect(screen.getByText('Updates have not been checked in this session.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
-    expect(await screen.findByText('Nida 0.1.0 is up to date.')).toBeInTheDocument();
+  it('checks for updates in-place from the right-click menu without changing tabs', async () => {
+    render(<App />);
+    await openTab('Tracker');
+    expect(await screen.findByRole('heading', { name: 'Prayer Tracker' })).toBeInTheDocument();
 
-    rerender(view(updateStatus('0.2.0')));
-    expect(await screen.findByText('Version 0.2.0 is available. You have 0.1.0.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Install update' })).toBeInTheDocument();
+    fireEvent.contextMenu(document.body, { clientX: 40, clientY: 40 });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Check for updates' }));
+
+    const toast = await screen.findByRole('complementary', { name: 'Update status' });
+    expect(toast).toHaveTextContent('Nida 0.1.0 is up to date.');
+    expect(screen.getByRole('heading', { name: 'Prayer Tracker' })).toBeInTheDocument();
+
+    fireEvent.click(within(toast).getByRole('button', { name: 'Dismiss update notification' }));
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Update status' })).toBeNull());
 
     const seen: UpdateStatus[] = [];
     const stop = onUpdateStatus((status) => seen.push(status));
     act(() => emit('update-status', updateStatus('0.3.0')));
-    expect(screen.getByText('Version 0.3.0 is available. You have 0.1.0.')).toBeInTheDocument();
+    const availableToast = await screen.findByRole('complementary', { name: 'Update status' });
+    expect(availableToast).toHaveTextContent('Version 0.3.0 is available. You have 0.1.0.');
+    expect(screen.getByRole('button', { name: 'Update to Nida 0.3.0' })).toBeInTheDocument();
+
+    fireEvent.click(within(availableToast).getByRole('button', { name: 'Details' }));
+    const updateDialog = screen.getByRole('dialog', { name: 'Nida 0.3.0 is ready' });
+    expect(updateDialog).toHaveAttribute('open');
+    fireEvent.click(within(updateDialog).getByRole('button', { name: 'Download & install' }));
+    await waitFor(() =>
+      expect(updateDialog).toHaveTextContent('The update is installed. Restart Nida to use it.')
+    );
+    expect(within(updateDialog).getByRole('button', { name: 'Restart Nida now' })).toBeInTheDocument();
+    fireEvent.pointerDown(updateDialog);
+    fireEvent.click(updateDialog);
+    await waitFor(() => expect(updateDialog).not.toHaveAttribute('open'));
+
+    act(() => emit('update-status', updateStatus('0.4.0')));
+    const freshToast = await screen.findByRole('complementary', { name: 'Update status' });
+    expect(freshToast).toHaveTextContent('Version 0.4.0 is available. You have 0.1.0.');
+    expect(within(freshToast).getByRole('button', { name: 'Install' })).toBeInTheDocument();
+
     stop();
-    act(() => emit('update-status', updateStatus(null)));
-    expect(screen.getByText('Nida 0.1.0 is up to date.')).toBeInTheDocument();
-    expect(seen).toEqual([updateStatus('0.3.0')]);
+    expect(seen).toEqual([updateStatus('0.3.0'), updateStatus('0.4.0')]);
   });
 
-  it('sends a test notification from Alerts and reports the real error', async () => {
+  it('routes legacy and tray navigate events into the right Settings section', async () => {
     render(<App />);
-    await openTab('Alerts');
+    await screen.findByRole('region', { name: 'Next prayer' });
+
+    act(() => emit('navigate', 'voices'));
+    expect(await screen.findByLabelText('Regular adhan')).toBeInTheDocument();
+
+    act(() => emit('navigate', 'location'));
+    expect(await screen.findByLabelText('Search for a city')).toBeInTheDocument();
+
+    act(() => emit('navigate', 'updates'));
+    expect(await screen.findByRole('button', { name: 'Check for updates' })).toBeInTheDocument();
+
+    act(() => emit('navigate', 'alerts'));
+    expect(await screen.findByLabelText('Fajr early alert')).toBeInTheDocument();
+  });
+
+  it('sends a test notification from Settings and reports the real error', async () => {
+    render(<App />);
+    await openSettingsSection('Alerts & General');
     fireEvent.click(await screen.findByRole('button', { name: 'Send test notification' }));
     expect(
       await screen.findByText(
@@ -359,16 +419,14 @@ describe('MainWindow', () => {
     expect(screen.queryByText(/^Notification requested/)).toBeNull();
   });
 
-  it('shows six tabs and opens the Tracker', async () => {
+  it('shows four top-level tabs and opens the Tracker', async () => {
     render(<App />);
     const nav = await screen.findByRole('navigation', { name: 'Sections' });
     expect(within(nav).getAllByRole('button').map((button) => button.textContent)).toEqual([
       'Today',
       'Tracker',
-      'Voices',
-      'Alerts',
       'Calendar',
-      'Location'
+      'Settings'
     ]);
     await openTab('Tracker');
     expect(await screen.findByRole('heading', { name: 'Prayer Tracker' })).toBeInTheDocument();
@@ -471,7 +529,7 @@ describe('MainWindow', () => {
 
   it('searches for a city and validates manual coordinates', async () => {
     render(<App />);
-    await openTab('Location');
+    await openSettingsSection('Location');
     fireEvent.change(await screen.findByLabelText('Search for a city'), { target: { value: 'lond' } });
     fireEvent.click(await screen.findByRole('button', { name: /^London/ }));
     await waitFor(async () => expect((await nida.getSettings()).location.timezone).toBe('Europe/London'));
@@ -501,7 +559,7 @@ describe('MainWindow', () => {
       })
     );
     render(<App />);
-    await openTab('Location');
+    await openSettingsSection('Location');
     fireEvent.click(await screen.findByRole('button', { name: 'Auto-detect location' }));
     expect(screen.getByRole('button', { name: 'Detecting location' })).toBeDisabled();
 
@@ -536,7 +594,7 @@ describe('MainWindow', () => {
       })
     );
     render(<App />);
-    await openTab('Location');
+    await openSettingsSection('Location');
     fireEvent.click(await screen.findByRole('button', { name: 'Auto-detect location' }));
     await openTab('Today');
     await act(async () => {
@@ -548,7 +606,7 @@ describe('MainWindow', () => {
         timezone: 'Asia/Riyadh'
       });
     });
-    await openTab('Alerts');
+    await openSettingsSection('Alerts & General');
     fireEvent.click(await screen.findByLabelText('Start minimized in tray'));
     await waitFor(async () => expect((await nida.getSettings()).startMinimized).toBe(false));
     expect((await nida.getSettings()).location.city).toBe('Dubai');
@@ -820,7 +878,7 @@ describe('keyboard shortcuts', () => {
     expect(renderHook(() => useZoom('tray')).result.current.zoom).toBe(1);
   });
 
-  it('cycles tabs with Ctrl+Tab and jumps with Ctrl and a digit key on any keyboard layout', () => {
+  it('cycles tabs left-to-right with Shift+Tab and Ctrl+Tab, backward with Ctrl+Shift+Tab, and jumps with Ctrl+digit', () => {
     const { result, rerender } = renderHook(
       ({ enabled }: { enabled?: boolean }) => {
         const [tab, setTab] = useState<TabId>('today');
@@ -840,39 +898,42 @@ describe('keyboard shortcuts', () => {
     expect(press('Tab', { ctrlKey: true, shiftKey: true })).toBe(false);
     expect(result.current).toBe('today');
     press('Tab', { ctrlKey: true, shiftKey: true });
-    expect(result.current).toBe('location');
+    expect(result.current).toBe('settings');
     press('Tab');
     expect(result.current).toBe('today');
 
-    expect(press('(', { ctrlKey: true }, 'Digit5')).toBe(false);
+    expect(press('(', { ctrlKey: true }, 'Digit3')).toBe(false);
     expect(result.current).toBe('calendar');
     press('é', { ctrlKey: true }, 'Digit2');
     expect(result.current).toBe('tracker');
     expect(press('9', { ctrlKey: true }, 'Digit9')).toBe(false);
-    expect(result.current).toBe('location');
+    expect(result.current).toBe('settings');
     press('1', { ctrlKey: true }, 'Numpad1');
     expect(result.current).toBe('today');
-    press('6', { ctrlKey: true }, 'Digit6');
-    expect(result.current).toBe('location');
-    expect(press('7', { ctrlKey: true }, 'Digit7')).toBe(true);
+    press('4', { ctrlKey: true }, 'Digit4');
+    expect(result.current).toBe('settings');
+    expect(press('5', { ctrlKey: true }, 'Digit5')).toBe(true);
     expect(press('5', { ctrlKey: true }, 'KeyT')).toBe(true);
     expect(press('3', { ctrlKey: true, shiftKey: true }, 'Digit3')).toBe(true);
     expect(press('4', {}, 'Digit4')).toBe(true);
+
     expect(press('Tab', { shiftKey: true })).toBe(false);
-    expect(result.current).toBe('calendar');
+    expect(result.current).toBe('today');
+    expect(press('Tab', { shiftKey: true })).toBe(false);
+    expect(result.current).toBe('tracker');
     expect(press('Tab', { ctrlKey: true })).toBe(false);
-    expect(result.current).toBe('location');
+    expect(result.current).toBe('calendar');
 
     const input = document.createElement('input');
     document.body.appendChild(input);
     expect(fireEvent.keyDown(input, { key: 'Tab', shiftKey: true })).toBe(true);
-    expect(result.current).toBe('location');
+    expect(result.current).toBe('calendar');
     input.remove();
 
     rerender({ enabled: false });
     expect(press('Tab')).toBe(true);
     expect(press('1', { ctrlKey: true }, 'Digit1')).toBe(true);
-    expect(result.current).toBe('location');
+    expect(result.current).toBe('calendar');
     rerender({ enabled: true });
     expect(press('1', { ctrlKey: true }, 'Digit1')).toBe(false);
     expect(result.current).toBe('today');
@@ -943,5 +1004,66 @@ describe('FloatingAlertWindow', () => {
     expect(screen.getByRole('button', { name: 'Dismiss alert' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Stop adhan' })).toBeNull();
     expect(screen.queryByRole('progressbar')).toBeNull();
+  });
+});
+
+describe('AccountModal and Sync', () => {
+  it('signs in with a 6-digit email code, remembers the email on sign out, and lets the user forget it', async () => {
+    render(<App />);
+    const signInBtn = await screen.findByRole('button', { name: 'Sign in to sync' });
+    fireEvent.click(signInBtn);
+
+    const dialog = screen.getByRole('dialog', { name: 'Sign in to Nida' });
+    const emailInput = within(dialog).getByLabelText('Email address');
+    fireEvent.change(emailInput, { target: { value: 'ahmad@example.com' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Send 6-digit code' }));
+
+    const otpInput = await within(dialog).findByLabelText('6-digit verification code');
+    fireEvent.change(otpInput, { target: { value: '123456' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Verify and sign in' }));
+
+    expect(await within(dialog).findByText('ahmad@example.com')).toBeInTheDocument();
+    expect(within(dialog).getByText('Live · synced')).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Sign out' }));
+    expect(await within(dialog).findByText('Last signed in with email')).toBeInTheDocument();
+    expect(within(dialog).getByText('ahmad@example.com')).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Forget' }));
+    await waitFor(() => expect(within(dialog).queryByText('Last signed in with email')).toBeNull());
+  });
+
+  it('shows waiting state for Google sign-in and allows cancelling', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in to sync' }));
+    const dialog = screen.getByRole('dialog', { name: 'Sign in to Nida' });
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Continue with Google' }));
+    expect(await within(dialog).findByText(/Complete Google sign-in in your browser/)).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel Google sign-in' }));
+    expect(await within(dialog).findByRole('button', { name: 'Continue with Google' })).toBeInTheDocument();
+  });
+
+  it('closes the Nida Sync dialog when clicking outside the box, not when clicking inside', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in to sync' }));
+    const dialog = screen.getByRole('dialog', { name: 'Sign in to Nida' });
+    expect(dialog).toHaveAttribute('open');
+
+    const inner = dialog.querySelector('.account-dialog-inner');
+    expect(inner).not.toBeNull();
+    fireEvent.pointerDown(inner!);
+    fireEvent.click(inner!);
+    expect(dialog).toHaveAttribute('open');
+
+    fireEvent.pointerDown(inner!);
+    fireEvent.click(dialog);
+    expect(dialog).toHaveAttribute('open');
+
+    fireEvent.pointerDown(inner!);
+    fireEvent.pointerDown(dialog);
+    fireEvent.click(dialog);
+    await waitFor(() => expect(dialog).not.toHaveAttribute('open'));
   });
 });

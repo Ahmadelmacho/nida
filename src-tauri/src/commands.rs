@@ -1,24 +1,23 @@
 use crate::models::{
     ActiveAlertPayload, ActiveSnooze, AppSettings, AudioPlaybackState, CitySearchResult,
-    DaySchedule, IslamicOccasion, LocationConfig, MonthSchedule, PrayerId, PrayerMark,
-    TrackerEntry, TrackerRange, UpdateStatus, VoiceCatalogItem,
+    DaySchedule, InstallOutcome, IslamicOccasion, LocationConfig, MonthSchedule, PrayerId,
+    PrayerMark, TrackerEntry, TrackerRange, UpdateStatus, VoiceCatalogItem,
 };
 use crate::scheduler::AlertKind;
+use crate::sync::{EmailStartResponse, SyncStatePayload};
 use crate::{
     AppState, audio, location, lock, occasions, prayer, scheduler, settings, tracker, tray,
-    windows_platform,
+    updater, windows_platform,
 };
 use chrono::{NaiveDate, Utc};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_notification::NotificationExt;
-use tauri_plugin_updater::UpdaterExt;
 
 type CommandResult<T> = Result<T, String>;
 
 const NO_TIMES: &str = "Prayer times cannot be calculated for this location and date";
-const UNSIGNED_NOTE: &str = "Auto-updates activate when a signed release build is published.";
 const MAX_CSV_BYTES: usize = 2 * 1024 * 1024;
 const TRACKER_EVENT: &str = "nida://tracker-updated";
 const UNSAFE_URL_CHARS: &str = "\"'`<>|^;$(){}\\";
@@ -67,16 +66,6 @@ fn apply_autostart(app: &AppHandle, wanted: bool) -> bool {
         Ok(()) => wanted,
         Err(_) => manager.is_enabled().unwrap_or(false),
     }
-}
-
-fn updater_is_signed(app: &AppHandle) -> bool {
-    app.config()
-        .plugins
-        .0
-        .get("updater")
-        .and_then(|updater| updater.get("pubkey"))
-        .and_then(|pubkey| pubkey.as_str())
-        .is_some_and(|pubkey| !pubkey.trim().is_empty())
 }
 
 fn csv_target(path: &str, content: &str) -> CommandResult<PathBuf> {
@@ -132,11 +121,15 @@ pub fn get_settings(state: State<AppState>) -> AppSettings {
 
 #[tauri::command]
 pub fn save_settings(app: AppHandle, settings: AppSettings) -> CommandResult<AppSettings> {
+    let previous = current_settings(&app);
     let (updated, ()) = update_settings(&app, |draft| {
         *draft = settings::merge_incoming(draft, settings);
         draft.launch_at_login = apply_autostart(&app, draft.launch_at_login);
         Ok(())
     })?;
+    app.state::<AppState>()
+        .sync
+        .record_local_settings_change(&app, &previous, &updated);
     Ok(updated)
 }
 
@@ -356,6 +349,9 @@ pub fn set_prayer_mark(
         return Err(FUTURE_MARK.to_string());
     }
     let entry = tracker::set_mark(&date_iso, prayer_id, status)?;
+    app.state::<AppState>()
+        .sync
+        .record_local_tracker_change(&app, &date_iso, prayer_id, status);
     let _ = app.emit(
         TRACKER_EVENT,
         serde_json::json!({ "dateIso": date_iso, "prayerId": prayer_id, "status": status }),
@@ -398,51 +394,85 @@ pub fn hide_tray_window(app: AppHandle) {
 
 #[tauri::command]
 pub async fn check_for_updates(app: AppHandle) -> CommandResult<UpdateStatus> {
-    let current_version = app.package_info().version.to_string();
-    if !updater_is_signed(&app) {
-        return Ok(UpdateStatus {
-            available: false,
-            current_version,
-            latest_version: None,
-            notes: Some(UNSIGNED_NOTE.to_string()),
-        });
-    }
-    let update = app
-        .updater()
-        .map_err(|e| e.to_string())?
-        .check()
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(UpdateStatus {
-        available: update.is_some(),
-        current_version,
-        latest_version: update.as_ref().map(|update| update.version.clone()),
-        notes: update.and_then(|update| update.body),
-    })
+    updater::check(&app).await
 }
 
 #[tauri::command]
-pub async fn install_update(app: AppHandle) -> CommandResult<()> {
-    if !updater_is_signed(&app) {
-        return Err(UNSIGNED_NOTE.to_string());
-    }
-    let update = app
-        .updater()
-        .map_err(|e| e.to_string())?
-        .check()
-        .await
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "Nida is already up to date".to_string())?;
-    update
-        .download_and_install(|_, _| {}, || {})
-        .await
-        .map_err(|e| e.to_string())
+pub async fn install_update(app: AppHandle) -> CommandResult<InstallOutcome> {
+    updater::install(&app).await
+}
+
+#[tauri::command]
+pub fn restart_app(app: AppHandle) {
+    updater::restart_app(&app);
 }
 
 #[tauri::command(async)]
 pub fn save_csv_file(path: String, content: String) -> CommandResult<()> {
     let target = csv_target(&path, &content)?;
     std::fs::write(target, content).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_sync_state(state: State<AppState>) -> SyncStatePayload {
+    state.sync.snapshot_state()
+}
+
+#[tauri::command]
+pub async fn start_email_sign_in(
+    state: State<'_, AppState>,
+    email: String,
+) -> CommandResult<EmailStartResponse> {
+    state.sync.start_email_sign_in(&email).await
+}
+
+#[tauri::command]
+pub async fn verify_email_sign_in(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    email: String,
+    code: String,
+) -> CommandResult<SyncStatePayload> {
+    state.sync.verify_email_sign_in(&app, &email, &code).await
+}
+
+#[tauri::command]
+pub async fn start_google_sign_in(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CommandResult<SyncStatePayload> {
+    state.sync.start_google_sign_in(&app).await
+}
+
+#[tauri::command]
+pub fn cancel_google_sign_in(app: AppHandle, state: State<AppState>) -> SyncStatePayload {
+    state.sync.cancel_google_sign_in(&app)
+}
+
+#[tauri::command]
+pub async fn sync_now(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CommandResult<SyncStatePayload> {
+    state.sync.sync_now(&app).await
+}
+
+#[tauri::command]
+pub async fn sign_out(app: AppHandle, state: State<'_, AppState>) -> CommandResult<SyncStatePayload> {
+    Ok(state.sync.sign_out(&app).await)
+}
+
+#[tauri::command]
+pub fn forget_remembered_account(app: AppHandle, state: State<AppState>) -> SyncStatePayload {
+    state.sync.forget_remembered_account(&app)
+}
+
+#[tauri::command]
+pub async fn delete_sync_account(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> CommandResult<SyncStatePayload> {
+    state.sync.delete_account(&app).await
 }
 
 #[tauri::command]

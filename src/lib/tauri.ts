@@ -9,19 +9,22 @@ import type {
   AudioPlaybackState,
   CitySearchResult,
   DaySchedule,
+  EmailStartResponse,
+  InstallOutcome,
   IslamicOccasion,
   LocationConfig,
   MonthSchedule,
   PrayerId,
   PrayerMark,
+  SyncStatePayload,
   TrackerEntry,
   TrackerRange,
+  UpdateProgress,
   UpdateStatus,
   VoiceCatalogItem
 } from '../types/nida';
 import { runFallbackCommand, subscribeFallback } from './fallback';
 import type { AppEventName, AppEvents, TrackerUpdate } from './fallback';
-import type { TabId } from './tabs';
 
 export const isTauri = (): boolean => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -58,7 +61,8 @@ export const nida = {
   openMainWindow: () => call<void>('open_main_window'),
   hideTrayWindow: () => call<void>('hide_tray_window'),
   checkForUpdates: () => call<UpdateStatus>('check_for_updates'),
-  installUpdate: () => call<void>('install_update'),
+  installUpdate: () => call<InstallOutcome>('install_update'),
+  restartApp: () => call<void>('restart_app'),
   quitApp: () => call<void>('quit_app'),
   listSnoozes: () => call<ActiveSnooze[]>('list_snoozes'),
   cancelSnooze: (id: string) => call<ActiveSnooze[]>('cancel_snooze', { id }),
@@ -69,7 +73,17 @@ export const nida = {
     call<IslamicOccasion[]>('get_upcoming_occasions', { limit }),
   sendTestNotification: () => call<void>('send_test_notification'),
   openExternalUrl: (url: string) => call<void>('open_external_url', { url }),
-  setWindowZoom: (factor: number) => call<void>('set_window_zoom', { factor })
+  setWindowZoom: (factor: number) => call<void>('set_window_zoom', { factor }),
+  getSyncState: () => call<SyncStatePayload>('get_sync_state'),
+  startEmailSignIn: (email: string) => call<EmailStartResponse>('start_email_sign_in', { email }),
+  verifyEmailSignIn: (email: string, code: string) =>
+    call<SyncStatePayload>('verify_email_sign_in', { email, code }),
+  startGoogleSignIn: () => call<SyncStatePayload>('start_google_sign_in'),
+  cancelGoogleSignIn: () => call<SyncStatePayload>('cancel_google_sign_in'),
+  syncNow: () => call<SyncStatePayload>('sync_now'),
+  signOut: () => call<SyncStatePayload>('sign_out'),
+  forgetRememberedAccount: () => call<SyncStatePayload>('forget_remembered_account'),
+  deleteSyncAccount: () => call<SyncStatePayload>('delete_sync_account')
 };
 
 export const openExternalUrl = (url: string): Promise<void> => nida.openExternalUrl(url);
@@ -111,7 +125,13 @@ export const onTrackerUpdated = (cb: (entry: TrackerUpdate) => void): (() => voi
 export const onUpdateStatus = (cb: (status: UpdateStatus) => void): (() => void) =>
   onNidaEvent('update-status', cb);
 
-export const onNavigate = (cb: (tab: TabId) => void): (() => void) => onNidaEvent('navigate', cb);
+export const onUpdateProgress = (cb: (progress: UpdateProgress) => void): (() => void) =>
+  onNidaEvent('update-progress', cb);
+
+export const onSyncState = (cb: (state: SyncStatePayload) => void): (() => void) =>
+  onNidaEvent('sync-state', cb);
+
+export const onNavigate = (cb: (target: string) => void): (() => void) => onNidaEvent('navigate', cb);
 
 function withWindow(action: (current: ReturnType<typeof getCurrentWindow>) => Promise<void>): void {
   if (isTauri()) {

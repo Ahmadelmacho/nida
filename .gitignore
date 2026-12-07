@@ -7,6 +7,8 @@ android/app/build
 android/local.properties
 android/.idea
 .unslop-anything
+sync-server/.wrangler
+sync-server/.dev.vars
 *.log
 .DS_Store
 Thumbs.db

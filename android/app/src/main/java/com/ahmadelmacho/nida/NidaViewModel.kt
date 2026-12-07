@@ -4,11 +4,16 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.ahmadelmacho.nida.core.EmailStartResult
 import com.ahmadelmacho.nida.core.LocationService
 import com.ahmadelmacho.nida.core.OccasionsEngine
 import com.ahmadelmacho.nida.core.PrayerEngine
+import com.ahmadelmacho.nida.core.RemoteSyncEvent
 import com.ahmadelmacho.nida.core.SettingsStore
+import com.ahmadelmacho.nida.core.SyncManager
+import com.ahmadelmacho.nida.core.SyncStateUi
 import com.ahmadelmacho.nida.core.TrackerStore
+import com.ahmadelmacho.nida.core.UpdateChecker
 import com.ahmadelmacho.nida.core.VoiceRepository
 import com.ahmadelmacho.nida.core.muteKey
 import com.ahmadelmacho.nida.core.trackerKey
@@ -51,10 +56,13 @@ class NidaViewModel(application: Application) : AndroidViewModel(application), N
     private val settingsStore = SettingsStore(application)
     private val trackerStore = TrackerStore(application)
     private val voices = VoiceRepository(application)
+    private val syncManager = SyncManager.getInstance(application)
     private val state = MutableStateFlow(NidaUiState())
     private var mutes: Set<String> = emptySet()
     private var searchJob: Job? = null
     private var lastDateIso: String? = null
+    private var lastTrackerFromIso: String? = null
+    private var lastTrackerToIso: String? = null
     private val trackerMutex = Mutex()
 
     override val uiState: StateFlow<NidaUiState> = state.asStateFlow()
@@ -70,9 +78,11 @@ class NidaViewModel(application: Application) : AndroidViewModel(application), N
             voices = voices.listVoices(settings),
             activeSnoozes = liveSnoozes(settingsStore.loadSnoozes()),
             canScheduleExactAlarms = AdhanAlarmScheduler.canScheduleExactAlarms(app),
-            notificationsGranted = NidaNotifications.canPost(app)
+            notificationsGranted = NidaNotifications.canPost(app),
+            syncState = syncManager.syncState.value
         )
         refreshCalculated()
+        checkForUpdates(manual = false)
         viewModelScope.launch { tick() }
         viewModelScope.launch {
             AdhanAudioService.state.collect { audio -> state.update { it.copy(audioState = audio) } }
@@ -81,6 +91,34 @@ class NidaViewModel(application: Application) : AndroidViewModel(application), N
             AdhanAlarmScheduler.revision.collect {
                 val snoozes = withContext(Dispatchers.IO) { settingsStore.loadSnoozes() }
                 state.update { it.copy(activeSnoozes = liveSnoozes(snoozes)) }
+            }
+        }
+        viewModelScope.launch {
+            syncManager.syncState.collect { sync -> state.update { it.copy(syncState = sync) } }
+        }
+        viewModelScope.launch {
+            syncManager.remoteEvents.collect { event ->
+                when (event) {
+                    is RemoteSyncEvent.SettingsChanged -> {
+                        val previous = state.value.settings
+                        state.update {
+                            it.copy(
+                                settings = event.settings,
+                                voices = voices.listVoices(event.settings)
+                            )
+                        }
+                        refreshCalculated()
+                        if (event.settings.location != previous.location) {
+                            refreshHijriOnline()
+                        }
+                    }
+                    RemoteSyncEvent.TrackerChanged -> {
+                        val todayIso = PrayerEngine.today(state.value.settings).toString()
+                        val fromIso = lastTrackerFromIso ?: todayIso
+                        val toIso = lastTrackerToIso ?: todayIso
+                        loadTrackerRange(fromIso, toIso)
+                    }
+                }
             }
         }
         refreshHijriOnline()
@@ -189,6 +227,7 @@ class NidaViewModel(application: Application) : AndroidViewModel(application), N
         persistQueue.execute {
             runCatching { settingsStore.saveSettings(updated) }
                 .onFailure { status("Could not save your settings.") }
+            runCatching { syncManager.recordLocalSettingsChange(previous, updated) }
             runCatching { AdhanAlarmScheduler.scheduleNext(app) }
             runCatching { OngoingPrayerNotification.sync(app, allowForegroundStart = true) }
             runCatching { NidaWidgetUpdater.updateAll(app) }
@@ -346,6 +385,8 @@ class NidaViewModel(application: Application) : AndroidViewModel(application), N
     }
 
     override fun loadTrackerRange(fromIso: String, toIso: String) {
+        lastTrackerFromIso = fromIso
+        lastTrackerToIso = toIso
         state.update { it.copy(trackerLoading = true, trackerError = null) }
         viewModelScope.launch {
             trackerMutex.withLock {
@@ -378,6 +419,7 @@ class NidaViewModel(application: Application) : AndroidViewModel(application), N
                                 if (saved == null) current.trackerMarks - key else current.trackerMarks + (key to saved.status)
                             current.copy(trackerMarks = marks, trackerError = null)
                         }
+                        syncManager.recordLocalTrackerChange(dateIso, prayerId, saved?.status)
                         NidaWidgetUpdater.updateAll(app)
                     }
                     .onFailure { error ->
@@ -466,10 +508,195 @@ class NidaViewModel(application: Application) : AndroidViewModel(application), N
         }
         val todayIso = PrayerEngine.today(previous.settings).toString()
         loadTrackerRange(todayIso, todayIso)
+        syncManager.ensureConnected()
+    }
+
+    override fun onAppBackgrounded() {
+        syncManager.disconnectForBackground()
     }
 
     override fun clearStatusMessage() {
         status(null)
+    }
+
+    override fun startEmailSignIn(email: String, onResult: (Result<EmailStartResult>) -> Unit) {
+        viewModelScope.launch {
+            onResult(syncManager.startEmailSignIn(email))
+        }
+    }
+
+    override fun verifyEmailSignIn(email: String, code: String, onResult: (Result<SyncStateUi>) -> Unit) {
+        viewModelScope.launch {
+            val result = syncManager.verifyEmailSignIn(email, code)
+            result.onSuccess { status("Signed in and syncing across devices.") }
+            onResult(result)
+        }
+    }
+
+    override fun prepareGoogleSignInUri(): Uri = syncManager.prepareGoogleSignInUri()
+
+    override fun cancelGoogleSignIn() {
+        syncManager.cancelGoogleSignIn()
+    }
+
+    override fun syncNow() {
+        viewModelScope.launch {
+            syncManager.syncNow()
+                .onSuccess { status("Synced.") }
+                .onFailure { status(reason(it, "Could not sync right now.")) }
+        }
+    }
+
+    override fun signOut() {
+        viewModelScope.launch {
+            syncManager.signOut()
+            status("Signed out. Your email is remembered here.")
+        }
+    }
+
+    override fun forgetRememberedAccount() {
+        syncManager.forgetRememberedAccount()
+    }
+
+    override fun deleteSyncAccount() {
+        viewModelScope.launch {
+            syncManager.deleteAccount()
+                .onSuccess { status("Cloud account and synced data deleted.") }
+                .onFailure { status(reason(it, "Could not delete cloud account.")) }
+        }
+    }
+
+    override fun checkForUpdates(manual: Boolean) {
+        val current = state.value.updateState
+        if (current.checking || current.downloading) {
+            return
+        }
+        state.update {
+            it.copy(updateState = it.updateState.copy(checking = true, error = null))
+        }
+        viewModelScope.launch {
+            val result = UpdateChecker.checkForUpdate(BuildConfig.VERSION_NAME)
+            result
+                .onSuccess { info ->
+                    state.update {
+                        it.copy(
+                            updateState = it.updateState.copy(
+                                checking = false,
+                                info = info,
+                                error = null
+                            )
+                        )
+                    }
+                    if (manual) {
+                        val message = if (info.available) {
+                            "Nida v${info.latestVersion ?: "new"} is available."
+                        } else {
+                            "Nida v${info.currentVersion} is up to date."
+                        }
+                        status(message)
+                    }
+                }
+                .onFailure { err ->
+                    val message = if (manual) {
+                        reason(err, "Could not check for updates. Check your connection.")
+                    } else {
+                        null
+                    }
+                    state.update {
+                        it.copy(
+                            updateState = it.updateState.copy(
+                                checking = false,
+                                error = message
+                            )
+                        )
+                    }
+                }
+        }
+    }
+
+    override fun downloadAndInstallUpdate() {
+        val update = state.value.updateState
+        if (update.downloading) {
+            return
+        }
+        val info = update.info
+        if (info == null || !info.available) {
+            checkForUpdates(manual = true)
+            return
+        }
+        val apkUrl = info.apkDownloadUrl
+        if (apkUrl.isNullOrBlank()) {
+            runCatching {
+                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(info.releaseUrl))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                app.startActivity(intent)
+            }
+            return
+        }
+        if (!UpdateChecker.canRequestPackageInstalls(app)) {
+            status("Allow installing updates for Nida, then tap Download & install again.")
+            runCatching { app.startActivity(UpdateChecker.unknownSourcesSettingsIntent(app)) }
+            return
+        }
+        state.update {
+            it.copy(
+                updateState = it.updateState.copy(
+                    downloading = true,
+                    downloadPercent = 0,
+                    downloadedBytes = 0L,
+                    totalBytes = info.apkSizeBytes,
+                    error = null
+                )
+            )
+        }
+        viewModelScope.launch {
+            val result = UpdateChecker.downloadApk(
+                context = app,
+                downloadUrl = apkUrl,
+                version = info.latestVersion ?: "latest",
+                currentVersion = BuildConfig.VERSION_NAME
+            ) { downloaded, total, pct ->
+                state.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            downloading = true,
+                            downloadedBytes = downloaded,
+                            totalBytes = total,
+                            downloadPercent = pct
+                        )
+                    )
+                }
+            }
+            result
+                .onSuccess { file ->
+                    state.update {
+                        it.copy(
+                            updateState = it.updateState.copy(
+                                downloading = false,
+                                downloadPercent = 100,
+                                error = null
+                            )
+                        )
+                    }
+                    runCatching {
+                        app.startActivity(UpdateChecker.installApkIntent(app, file))
+                    }.onFailure {
+                        status("Could not open the Android installer.")
+                    }
+                }
+                .onFailure { err ->
+                    val message = reason(err, "Update download failed. Try again.")
+                    state.update {
+                        it.copy(
+                            updateState = it.updateState.copy(
+                                downloading = false,
+                                error = message
+                            )
+                        )
+                    }
+                    status(message)
+                }
+        }
     }
 
     private companion object {

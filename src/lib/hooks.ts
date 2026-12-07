@@ -4,13 +4,15 @@ import type {
   AppSettings,
   AudioPlaybackState,
   DaySchedule,
+  EmailStartResponse,
   PrayerId,
   PrayerMark,
+  SyncStatePayload,
   ThemeMode,
   VoiceCatalogItem
 } from '../types/nida';
 import { errorMessage } from './format';
-import { nida, onNidaEvent, onSnoozesUpdated, onTrackerUpdated } from './tauri';
+import { nida, onNidaEvent, onSnoozesUpdated, onSyncState, onTrackerUpdated } from './tauri';
 
 export type ResolvedMode = 'dark' | 'light';
 
@@ -541,3 +543,98 @@ export function useTracker(from: string, to: string) {
     failed
   };
 }
+
+const EMPTY_SYNC_STATE: SyncStatePayload = {
+  signedIn: false,
+  user: null,
+  rememberedAccount: null,
+  status: 'signed_out',
+  lastSyncedAtMs: null,
+  pendingCount: 0,
+  googleAuthPending: false,
+  error: null,
+  serverUrl: ''
+};
+
+export function useSync() {
+  const [syncState, setSyncState] = useState<SyncStatePayload>(EMPTY_SYNC_STATE);
+
+  useEffect(() => {
+    let active = true;
+    nida
+      .getSyncState()
+      .then((next) => {
+        if (active) {
+          setSyncState(next);
+        }
+      })
+      .catch(() => undefined);
+    const stop = onSyncState((next) => {
+      if (active) {
+        setSyncState(next);
+      }
+    });
+    return () => {
+      active = false;
+      stop();
+    };
+  }, []);
+
+  const startEmailSignIn = useCallback((email: string): Promise<EmailStartResponse> => nida.startEmailSignIn(email), []);
+
+  const verifyEmailSignIn = useCallback(async (email: string, code: string): Promise<SyncStatePayload> => {
+    const next = await nida.verifyEmailSignIn(email, code);
+    setSyncState(next);
+    return next;
+  }, []);
+
+  const startGoogleSignIn = useCallback(async (): Promise<SyncStatePayload> => {
+    const next = await nida.startGoogleSignIn();
+    setSyncState(next);
+    return next;
+  }, []);
+
+  const cancelGoogleSignIn = useCallback(async (): Promise<SyncStatePayload> => {
+    const next = await nida.cancelGoogleSignIn();
+    setSyncState(next);
+    return next;
+  }, []);
+
+  const syncNow = useCallback(async (): Promise<SyncStatePayload> => {
+    const next = await nida.syncNow();
+    setSyncState(next);
+    return next;
+  }, []);
+
+  const signOut = useCallback(async (): Promise<SyncStatePayload> => {
+    const next = await nida.signOut();
+    setSyncState(next);
+    return next;
+  }, []);
+
+  const forgetRemembered = useCallback(async (): Promise<SyncStatePayload> => {
+    const next = await nida.forgetRememberedAccount();
+    setSyncState(next);
+    return next;
+  }, []);
+
+  const deleteAccount = useCallback(async (): Promise<SyncStatePayload> => {
+    const next = await nida.deleteSyncAccount();
+    setSyncState(next);
+    return next;
+  }, []);
+
+  return {
+    syncState,
+    startEmailSignIn,
+    verifyEmailSignIn,
+    startGoogleSignIn,
+    cancelGoogleSignIn,
+    syncNow,
+    signOut,
+    forgetRemembered,
+    deleteAccount
+  };
+}
+
+export type SyncController = ReturnType<typeof useSync>;

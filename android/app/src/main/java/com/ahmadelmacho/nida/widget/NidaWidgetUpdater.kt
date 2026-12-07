@@ -15,7 +15,11 @@ import com.ahmadelmacho.nida.core.OngoingPrayerWindow
 import com.ahmadelmacho.nida.core.PrayerEngine
 import com.ahmadelmacho.nida.core.PrayerWindow
 import com.ahmadelmacho.nida.core.SettingsStore
+import com.ahmadelmacho.nida.core.SyncManager
 import com.ahmadelmacho.nida.core.TrackerStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import com.ahmadelmacho.nida.model.AppSettings
 import com.ahmadelmacho.nida.model.PrayerId
 import com.ahmadelmacho.nida.model.PrayerMark
@@ -66,8 +70,20 @@ class TrackerWidgetProvider : AppWidgetProvider() {
         } ?: return
         val settings = SettingsStore(context).loadSettings()
         val today = PrayerEngine.today(settings)
-        runCatching { TrackerStore(context).cycleMark(today.toString(), prayer, today) }
+        val saved = runCatching { TrackerStore(context).cycleMark(today.toString(), prayer, today) }
         NidaWidgetUpdater.updateAll(context)
+        if (saved.isSuccess) {
+            val pending = goAsync()
+            val appContext = context.applicationContext
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    SyncManager.getInstance(appContext)
+                        .pushWidgetMark(today.toString(), prayer, saved.getOrNull()?.status)
+                } finally {
+                    pending.finish()
+                }
+            }
+        }
     }
 
     companion object {

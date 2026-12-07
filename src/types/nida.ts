@@ -181,6 +181,22 @@ export interface UpdateStatus {
   currentVersion: string;
   latestVersion: string | null;
   notes: string | null;
+  releaseUrl?: string | null;
+  downloadUrl?: string | null;
+  publishedAt?: string | null;
+  assetSizeBytes?: number | null;
+  canAutoInstall?: boolean;
+}
+
+export interface UpdateProgress {
+  phase: 'downloading' | 'installing' | 'ready' | 'launched' | string;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  percent: number | null;
+}
+
+export interface InstallOutcome {
+  mode: 'restart_required' | 'installer_launched' | string;
 }
 
 export interface ActiveSnooze {
@@ -218,4 +234,37 @@ export interface IslamicOccasion {
   daysUntil: number;
   isToday: boolean;
   note: string;
+}
+
+export type SyncConnectionStatus = 'signed_out' | 'connecting' | 'live' | 'syncing' | 'offline' | 'error';
+
+export interface SyncAccount {
+  id: string;
+  email: string;
+  name: string | null;
+  provider: 'email' | 'google' | string;
+}
+
+export interface RememberedAccount {
+  email: string;
+  name: string | null;
+  provider: 'email' | 'google' | string;
+}
+
+export interface SyncStatePayload {
+  signedIn: boolean;
+  user: SyncAccount | null;
+  rememberedAccount: RememberedAccount | null;
+  status: SyncConnectionStatus;
+  lastSyncedAtMs: number | null;
+  pendingCount: number;
+  googleAuthPending: boolean;
+  error: string | null;
+  serverUrl: string;
+}
+
+export interface EmailStartResponse {
+  ok: boolean;
+  expiresInSeconds: number;
+  devCode?: string | null;
 }

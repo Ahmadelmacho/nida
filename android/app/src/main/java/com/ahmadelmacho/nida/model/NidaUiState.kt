@@ -1,6 +1,9 @@
 package com.ahmadelmacho.nida.model
 
 import android.net.Uri
+import com.ahmadelmacho.nida.core.EmailStartResult
+import com.ahmadelmacho.nida.core.SyncStateUi
+import com.ahmadelmacho.nida.core.UpdateUiState
 import kotlinx.coroutines.flow.StateFlow
 
 data class NidaUiState(
@@ -22,7 +25,9 @@ data class NidaUiState(
     val detectingLocation: Boolean = false,
     val statusMessage: String? = null,
     val canScheduleExactAlarms: Boolean = true,
-    val notificationsGranted: Boolean = true
+    val notificationsGranted: Boolean = true,
+    val syncState: SyncStateUi = SyncStateUi(),
+    val updateState: UpdateUiState = UpdateUiState()
 )
 
 interface NidaController {
@@ -47,5 +52,16 @@ interface NidaController {
     fun detectLocationByDevice()
     fun sendTestNotification()
     fun refreshPermissions()
+    fun onAppBackgrounded()
     fun clearStatusMessage()
+    fun startEmailSignIn(email: String, onResult: (Result<EmailStartResult>) -> Unit)
+    fun verifyEmailSignIn(email: String, code: String, onResult: (Result<SyncStateUi>) -> Unit)
+    fun prepareGoogleSignInUri(): Uri
+    fun cancelGoogleSignIn()
+    fun syncNow()
+    fun signOut()
+    fun forgetRememberedAccount()
+    fun deleteSyncAccount()
+    fun checkForUpdates(manual: Boolean = true)
+    fun downloadAndInstallUpdate()
 }

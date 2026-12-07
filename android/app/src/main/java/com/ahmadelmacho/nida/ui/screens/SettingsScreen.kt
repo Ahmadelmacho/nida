@@ -40,6 +40,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -51,6 +52,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -80,6 +82,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.ahmadelmacho.nida.BuildConfig
+import com.ahmadelmacho.nida.core.UpdateChecker
 import com.ahmadelmacho.nida.model.CalculationMethodId
 import com.ahmadelmacho.nida.model.HighLatitudeRuleId
 import com.ahmadelmacho.nida.model.LocationConfig
@@ -91,6 +95,7 @@ import com.ahmadelmacho.nida.model.PrayerId
 import com.ahmadelmacho.nida.model.PrayerNotificationRule
 import com.ahmadelmacho.nida.model.ThemeMode
 import com.ahmadelmacho.nida.model.TimeFormat
+import com.ahmadelmacho.nida.ui.components.AccountSyncCard
 import com.ahmadelmacho.nida.ui.theme.LocalNidaPalette
 import com.ahmadelmacho.nida.ui.theme.NidaTextStyles
 import com.ahmadelmacho.nida.ui.theme.formatCoordinates
@@ -182,11 +187,18 @@ fun SettingsScreen(
             color = palette.ink
         )
         Text(
-            text = "Location, prayer alerts, and device permissions.",
+            text = "Account, location, prayer alerts, and device permissions.",
             style = MaterialTheme.typography.bodyMedium,
             color = palette.ink2,
             modifier = Modifier.padding(top = 4.dp, bottom = 20.dp)
         )
+
+        SectionTitle("Account & Sync")
+        AccountSyncCard(
+            syncState = state.syncState,
+            controller = controller
+        )
+        Spacer(modifier = Modifier.height(24.dp))
 
         SectionTitle("Location")
 
@@ -744,6 +756,170 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.labelLarge,
                 color = palette.ink
             )
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+        SectionTitle("App updates")
+
+        val update = state.updateState
+        val updateInfo = update.info
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = palette.surface,
+            border = BorderStroke(1.dp, palette.border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Nida v${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.ink
+                        )
+                        val statusText = when {
+                            update.checking -> "Checking GitHub Releases…"
+                            update.downloading -> {
+                                val total = update.totalBytes
+                                if (total != null && total > 0L) {
+                                    val pct = update.downloadPercent ?: 0
+                                    "Downloading ${UpdateChecker.formatBytes(update.downloadedBytes)} of ${UpdateChecker.formatBytes(total)} ($pct%)"
+                                } else {
+                                    "Downloading ${UpdateChecker.formatBytes(update.downloadedBytes)}…"
+                                }
+                            }
+                            updateInfo?.available == true -> {
+                                val size = updateInfo.apkSizeBytes?.let { " · ${UpdateChecker.formatBytes(it)}" } ?: ""
+                                "v${updateInfo.latestVersion ?: "new"} is ready$size"
+                            }
+                            updateInfo != null -> "You are on the latest version"
+                            else -> "Check GitHub Releases for new versions"
+                        }
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (updateInfo?.available == true) palette.accent else palette.ink2
+                        )
+                    }
+                    if (updateInfo?.available == true) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = palette.accentSoft,
+                            border = BorderStroke(1.dp, palette.accent)
+                        ) {
+                            Text(
+                                text = "Update",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = palette.accent,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (update.downloading) {
+                    val pct = update.downloadPercent
+                    if (pct != null) {
+                        LinearProgressIndicator(
+                            progress = { pct / 100f },
+                            color = palette.accent,
+                            trackColor = palette.border,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            color = palette.accent,
+                            trackColor = palette.border,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+
+                if (!update.error.isNullOrBlank()) {
+                    Text(
+                        text = update.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.missed
+                    )
+                }
+
+                if (updateInfo?.available == true && !updateInfo.notes.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = palette.surfaceRaised,
+                        border = BorderStroke(1.dp, palette.border),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = updateInfo.notes,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.ink2,
+                            maxLines = 6,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (updateInfo?.available == true) {
+                        Button(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                controller.downloadAndInstallUpdate()
+                            },
+                            enabled = !update.downloading,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.accent,
+                                contentColor = palette.bg
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.SystemUpdate,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                            Text(
+                                text = if (update.downloading) "Downloading…" else "Download & install",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            controller.checkForUpdates(manual = true)
+                        },
+                        enabled = !update.checking && !update.downloading,
+                        border = BorderStroke(1.dp, palette.border),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(if (updateInfo?.available == true) 0.7f else 1f)
+                            .height(46.dp)
+                    ) {
+                        Text(
+                            text = if (update.checking) "Checking…" else "Check for updates",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = palette.ink
+                        )
+                    }
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(14.dp))

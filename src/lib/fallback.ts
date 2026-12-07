@@ -8,14 +8,15 @@ import type {
   PrayerId,
   PrayerMark,
   PrayerNotificationRule,
+  SyncStatePayload,
   TrackerEntry,
   TrackerRange,
+  UpdateProgress,
   UpdateStatus,
   VoiceCatalogItem
 } from '../types/nida';
 import type { NidaEvents } from './events';
 import { buildDaySchedule, buildMonthSchedule, buildUpcomingOccasions } from './fallbackSchedule';
-import type { TabId } from './tabs';
 
 export interface TrackerUpdate {
   dateIso: string;
@@ -27,7 +28,9 @@ export interface AppEvents extends NidaEvents {
   'snoozes-updated': ActiveSnooze[];
   'tracker-updated': TrackerUpdate;
   'update-status': UpdateStatus;
-  navigate: TabId;
+  'update-progress': UpdateProgress;
+  'sync-state': SyncStatePayload;
+  navigate: string;
 }
 
 export type AppEventName = keyof AppEvents;
@@ -181,6 +184,8 @@ interface FallbackState {
   snoozeTimers: Map<string, ReturnType<typeof setTimeout>>;
   snoozeCount: number;
   tracker: Map<string, TrackerEntry>;
+  sync: SyncStatePayload;
+  pendingOtp: { email: string; code: string } | null;
 }
 
 function createState(overrides: Partial<AppSettings> = {}): FallbackState {
@@ -196,7 +201,19 @@ function createState(overrides: Partial<AppSettings> = {}): FallbackState {
     snoozes: [],
     snoozeTimers: new Map(),
     snoozeCount: 0,
-    tracker: new Map()
+    tracker: new Map(),
+    sync: {
+      signedIn: false,
+      user: null,
+      rememberedAccount: null,
+      status: 'signed_out',
+      lastSyncedAtMs: null,
+      pendingCount: 0,
+      googleAuthPending: false,
+      error: null,
+      serverUrl: 'https://nida-sync.buhmeed.com'
+    },
+    pendingOtp: null
   };
 }
 
@@ -211,6 +228,8 @@ const listeners: { [K in AppEventName]: Set<Handler<K>> } = {
   'snoozes-updated': new Set(),
   'tracker-updated': new Set(),
   'update-status': new Set(),
+  'update-progress': new Set(),
+  'sync-state': new Set(),
   navigate: new Set()
 };
 
@@ -453,11 +472,106 @@ function openExternalUrl(url: string): void {
   window.open(url, '_blank', 'noopener');
 }
 
+function emitSync(): SyncStatePayload {
+  const snapshot = clone(state.sync);
+  emit('sync-state', snapshot);
+  return snapshot;
+}
+
+function startEmailSignIn(emailRaw: string) {
+  const email = emailRaw.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw 'Enter a valid email address.';
+  }
+  state.pendingOtp = { email, code: '123456' };
+  return { ok: true, expiresInSeconds: 600, devCode: '123456' };
+}
+
+function verifyEmailSignIn(emailRaw: string, codeRaw: string): SyncStatePayload {
+  const email = emailRaw.trim().toLowerCase();
+  const code = codeRaw.replace(/\s+/g, '');
+  if (!state.pendingOtp || state.pendingOtp.email !== email || state.pendingOtp.code !== code) {
+    throw 'That 6-digit code does not match. Check your email and try again.';
+  }
+  state.pendingOtp = null;
+  state.sync = {
+    ...state.sync,
+    signedIn: true,
+    user: { id: 'fallback-user', email, name: null, provider: 'email' },
+    rememberedAccount: { email, name: null, provider: 'email' },
+    status: 'live',
+    lastSyncedAtMs: Date.now(),
+    pendingCount: 0,
+    googleAuthPending: false,
+    error: null
+  };
+  return emitSync();
+}
+
+function startGoogleSignIn(): SyncStatePayload {
+  state.sync = { ...state.sync, googleAuthPending: true, error: null };
+  return emitSync();
+}
+
+function cancelGoogleSignIn(): SyncStatePayload {
+  state.sync = { ...state.sync, googleAuthPending: false };
+  return emitSync();
+}
+
+function syncNow(): SyncStatePayload {
+  if (state.sync.signedIn) {
+    state.sync = { ...state.sync, status: 'live', lastSyncedAtMs: Date.now(), pendingCount: 0, error: null };
+  }
+  return emitSync();
+}
+
+function signOut(): SyncStatePayload {
+  const prev = state.sync.user;
+  state.sync = {
+    ...state.sync,
+    signedIn: false,
+    user: null,
+    rememberedAccount: prev
+      ? { email: prev.email, name: prev.name, provider: prev.provider }
+      : state.sync.rememberedAccount,
+    status: 'signed_out',
+    pendingCount: 0,
+    googleAuthPending: false,
+    error: null
+  };
+  return emitSync();
+}
+
+function forgetRememberedAccount(): SyncStatePayload {
+  state.sync = { ...state.sync, rememberedAccount: null };
+  return emitSync();
+}
+
+function deleteSyncAccount(): SyncStatePayload {
+  state.sync = {
+    ...state.sync,
+    signedIn: false,
+    user: null,
+    rememberedAccount: null,
+    status: 'signed_out',
+    lastSyncedAtMs: null,
+    pendingCount: 0,
+    googleAuthPending: false,
+    error: null
+  };
+  return emitSync();
+}
+
 const UP_TO_DATE: UpdateStatus = {
   available: false,
   currentVersion: '0.1.0',
   latestVersion: '0.1.0',
-  notes: null
+  notes: null,
+  releaseUrl: 'https://github.com/Ahmadelmacho/nida/releases/latest',
+  downloadUrl: null,
+  publishedAt: null,
+  assetSizeBytes: null,
+  canAutoInstall: false
 };
 
 const handlers: Record<string, (args: CommandArgs) => unknown> = {
@@ -486,7 +600,8 @@ const handlers: Record<string, (args: CommandArgs) => unknown> = {
   open_main_window: () => undefined,
   hide_tray_window: () => undefined,
   check_for_updates: () => ({ ...UP_TO_DATE }),
-  install_update: () => undefined,
+  install_update: () => ({ mode: 'restart_required' }),
+  restart_app: () => undefined,
   quit_app: () => undefined,
   list_snoozes: () => clone(state.snoozes),
   cancel_snooze: (args) => removeSnooze(text(args, 'id')),
@@ -497,7 +612,16 @@ const handlers: Record<string, (args: CommandArgs) => unknown> = {
     buildUpcomingOccasions(state.settings, Number(args?.limit ?? DEFAULT_OCCASION_LIMIT)),
   send_test_notification: () => undefined,
   open_external_url: (args) => openExternalUrl(text(args, 'url')),
-  set_window_zoom: () => undefined
+  set_window_zoom: () => undefined,
+  get_sync_state: () => clone(state.sync),
+  start_email_sign_in: (args) => startEmailSignIn(text(args, 'email')),
+  verify_email_sign_in: (args) => verifyEmailSignIn(text(args, 'email'), text(args, 'code')),
+  start_google_sign_in: () => startGoogleSignIn(),
+  cancel_google_sign_in: () => cancelGoogleSignIn(),
+  sync_now: () => syncNow(),
+  sign_out: () => signOut(),
+  forget_remembered_account: () => forgetRememberedAccount(),
+  delete_sync_account: () => deleteSyncAccount()
 };
 
 export function runFallbackCommand<T>(command: string, args?: Record<string, unknown>): Promise<T> {

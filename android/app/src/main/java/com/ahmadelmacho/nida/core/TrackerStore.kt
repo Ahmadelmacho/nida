@@ -24,6 +24,30 @@ class TrackerStore(private val dir: File) {
         }
     }
 
+    fun getAll(): List<TrackerEntry> = synchronized(lock) { sorted(load()) }
+
+    fun setMarksBulk(updates: List<Triple<String, PrayerId, PrayerMark?>>) {
+        if (updates.isEmpty()) return
+        for ((dateIso, prayerId, _) in updates) {
+            checkDate(dateIso)
+            require(prayerId != PrayerId.SUNRISE) {
+                "Sunrise is not a prayer. You can mark only Fajr, Dhuhr, Asr, Maghrib and Isha."
+            }
+        }
+        synchronized(lock) {
+            val map = load().associateBy { "${it.dateIso}|${it.prayerId.name}" }.toMutableMap()
+            for ((dateIso, prayerId, status) in updates) {
+                val key = "$dateIso|${prayerId.name}"
+                if (status == null) {
+                    map.remove(key)
+                } else {
+                    map[key] = TrackerEntry(dateIso, prayerId, status)
+                }
+            }
+            AtomicFile.write(file, SettingsStore.json.encodeToString(sorted(map.values.toList())))
+        }
+    }
+
     fun setMark(
         dateIso: String,
         prayerId: PrayerId,

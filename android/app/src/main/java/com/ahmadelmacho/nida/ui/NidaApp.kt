@@ -28,6 +28,8 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -99,8 +101,10 @@ fun NidaApp(
 
     DisposableEffect(lifecycleOwner, controller) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                controller.refreshPermissions()
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> controller.refreshPermissions()
+                Lifecycle.Event.ON_STOP -> controller.onAppBackgrounded()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -236,10 +240,21 @@ fun NidaApp(
                                             }
                                         },
                                         icon = {
-                                            Icon(
-                                                imageVector = if (selected) tab.selectedIcon else tab.icon,
-                                                contentDescription = tab.label
-                                            )
+                                            if (tab == NidaTab.SETTINGS && state.updateState.info?.available == true) {
+                                                BadgedBox(
+                                                    badge = { Badge(containerColor = palette.accent) }
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (selected) tab.selectedIcon else tab.icon,
+                                                        contentDescription = tab.label
+                                                    )
+                                                }
+                                            } else {
+                                                Icon(
+                                                    imageVector = if (selected) tab.selectedIcon else tab.icon,
+                                                    contentDescription = tab.label
+                                                )
+                                            }
                                         },
                                         label = { Text(text = tab.label) },
                                         colors = NavigationBarItemDefaults.colors(

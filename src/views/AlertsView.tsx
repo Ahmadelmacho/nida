@@ -1,19 +1,18 @@
 import { useEffect, useState } from 'react';
 import { ACTION_LABELS, PRAYER_IDS, PRAYER_NAMES, errorMessage } from '../lib/format';
-import { nida, onUpdateStatus } from '../lib/tauri';
+import { nida } from '../lib/tauri';
 import type {
   AppSettings,
   PrayerAlertAction,
   PrayerId,
   PrayerNotificationRule,
-  TimeFormat,
-  UpdateStatus
+  TimeFormat
 } from '../types/nida';
 
 interface AlertsViewProps {
   settings: AppSettings;
   updateSettings: (patch: Partial<AppSettings>) => void;
-  autoUpdateStatus: UpdateStatus | null;
+  embedded?: boolean;
 }
 
 type ToggleKey =
@@ -21,14 +20,7 @@ type ToggleKey =
   | 'startMinimized'
   | 'quietDuringFullscreen'
   | 'showArabicNames'
-  | 'notificationsOnly'
-  | 'autoCheckUpdates';
-
-type UpdateCheck =
-  | { phase: 'idle' }
-  | { phase: 'checking' }
-  | { phase: 'done'; status: UpdateStatus }
-  | { phase: 'failed'; message: string };
+  | 'notificationsOnly';
 
 const ACTION_IDS = Object.keys(ACTION_LABELS) as PrayerAlertAction[];
 const EARLY_MINUTES = [0, 5, 10, 15, 20, 30, 45, 60];
@@ -52,8 +44,7 @@ const TOGGLES: { key: ToggleKey; label: string; help?: string }[] = [
     label: 'Quiet during fullscreen apps',
     help: 'Shows silent notification on Windows while gaming or presenting'
   },
-  { key: 'showArabicNames', label: 'Show Arabic names' },
-  { key: 'autoCheckUpdates', label: 'Auto-check updates' }
+  { key: 'showArabicNames', label: 'Show Arabic names' }
 ];
 
 function withCurrent(base: number[], current: number): number[] {
@@ -104,53 +95,11 @@ function OffsetInput({
   );
 }
 
-function updateSummary(check: UpdateCheck): string {
-  if (check.phase === 'checking') {
-    return 'Checking for updates';
-  }
-  if (check.phase === 'failed') {
-    return check.message;
-  }
-  if (check.phase === 'done') {
-    const { available, currentVersion, latestVersion } = check.status;
-    return available
-      ? `Version ${latestVersion ?? 'newer'} is available. You have ${currentVersion}.`
-      : `Nida ${currentVersion} is up to date.`;
-  }
-  return 'Updates have not been checked in this session.';
-}
-
-export function AlertsView({ settings, updateSettings, autoUpdateStatus }: AlertsViewProps) {
-  const [check, setCheck] = useState<UpdateCheck>(() =>
-    autoUpdateStatus ? { phase: 'done', status: autoUpdateStatus } : { phase: 'idle' }
-  );
-  const [install, setInstall] = useState({ busy: false, note: '', failed: false });
+export function AlertsView({ settings, updateSettings, embedded = false }: AlertsViewProps) {
   const [testNotice, setTestNotice] = useState<TestNotice>({ phase: 'idle' });
-  const updateStatus = check.phase === 'done' ? check.status : null;
-
-  useEffect(() => {
-    if (autoUpdateStatus) {
-      setCheck({ phase: 'done', status: autoUpdateStatus });
-    }
-  }, [autoUpdateStatus]);
-
-  useEffect(() => onUpdateStatus((status) => setCheck({ phase: 'done', status })), []);
 
   const updateRule = (prayerId: PrayerId, patch: Partial<PrayerNotificationRule>): void => {
     updateSettings({ rules: { ...settings.rules, [prayerId]: { ...settings.rules[prayerId], ...patch } } });
-  };
-
-  const checkForUpdates = (): void => {
-    setCheck({ phase: 'checking' });
-    nida
-      .checkForUpdates()
-      .then((status) => setCheck({ phase: 'done', status }))
-      .catch((cause) =>
-        setCheck({
-          phase: 'failed',
-          message: errorMessage(cause, 'The update check did not finish. Check your connection and try again.')
-        })
-      );
   };
 
   const sendTestNotification = (): void => {
@@ -169,23 +118,9 @@ export function AlertsView({ settings, updateSettings, autoUpdateStatus }: Alert
       );
   };
 
-  const installUpdate = (): void => {
-    setInstall({ busy: true, note: 'Installing the update', failed: false });
-    nida
-      .installUpdate()
-      .then(() => setInstall({ busy: false, note: 'The update is installed. Restart Nida to use it.', failed: false }))
-      .catch((cause) =>
-        setInstall({
-          busy: false,
-          note: errorMessage(cause, 'The update was not installed. Check your connection and try again.'),
-          failed: true
-        })
-      );
-  };
-
   return (
-    <div className="screen">
-      <h1 className="screen-title">Alerts</h1>
+    <div className={embedded ? 'settings-subscreen' : 'screen'}>
+      {!embedded && <h1 className="screen-title">Alerts</h1>}
       <p className="screen-lede">Set what happens at each prayer time, before it, and after it.</p>
 
       <div className="table-scroll-wrap">
@@ -330,29 +265,6 @@ export function AlertsView({ settings, updateSettings, autoUpdateStatus }: Alert
           >
             {testNotice.text}
           </p>
-        )}
-      </div>
-
-      <div className="update-row">
-        <button type="button" className="btn" disabled={check.phase === 'checking'} onClick={checkForUpdates}>
-          Check for updates
-        </button>
-        <p role="status">{updateSummary(check)}</p>
-        {updateStatus?.available && (
-          <button type="button" className="btn btn-primary" disabled={install.busy} onClick={installUpdate}>
-            Install update
-          </button>
-        )}
-        {install.note && (
-          <p className={install.failed ? 'field-error' : undefined} role={install.failed ? 'alert' : 'status'}>
-            {install.note}
-          </p>
-        )}
-        {updateStatus?.notes && (
-          <div className="update-notes">
-            <strong>What is new</strong>
-            <p>{updateStatus.notes}</p>
-          </div>
         )}
       </div>
     </div>

@@ -21,6 +21,7 @@ interface LocationViewProps {
   settings: AppSettings;
   updateSettings: (patch: Partial<AppSettings>) => void;
   schedule: DaySchedule | null;
+  embedded?: boolean;
 }
 
 interface CoordinateDraft {
@@ -65,7 +66,7 @@ function validate(draft: CoordinateDraft): CoordinateErrors {
   return errors;
 }
 
-export function LocationView({ settings, updateSettings, schedule }: LocationViewProps) {
+export function LocationView({ settings, updateSettings, schedule, embedded = false }: LocationViewProps) {
   const { location } = settings;
   const [draft, setDraft] = useState<CoordinateDraft>(() => draftOf(location));
   const [errors, setErrors] = useState<CoordinateErrors>({});
@@ -122,8 +123,8 @@ export function LocationView({ settings, updateSettings, schedule }: LocationVie
   );
 
   return (
-    <div className="screen">
-      <h1 className="screen-title">Location</h1>
+    <div className={embedded ? 'settings-subscreen' : 'screen'}>
+      {!embedded && <h1 className="screen-title">Location</h1>}
       <p className="screen-lede">Prayer times are calculated on this PC from your coordinates and method.</p>
 
       <div className="location-grid">

@@ -21,6 +21,7 @@ const LETTERS = [
 
 export function QiblaModal({ open, onClose, schedule, location }: QiblaModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const pointerDownInsideRef = useRef(false);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -34,6 +35,9 @@ export function QiblaModal({ open, onClose, schedule, location }: QiblaModalProp
         dialog.setAttribute('open', '');
       }
     }
+    if (!open) {
+      pointerDownInsideRef.current = false;
+    }
     if (!open && dialog.open) {
       if (typeof dialog.close === 'function') {
         dialog.close();
@@ -46,7 +50,26 @@ export function QiblaModal({ open, onClose, schedule, location }: QiblaModalProp
   const bearing = `${schedule.qiblaDegrees.toFixed(1)}° ${schedule.qiblaCompass}`;
 
   return (
-    <dialog ref={dialogRef} className="qibla-dialog" aria-labelledby="qibla-title" onClose={onClose}>
+    <dialog
+      ref={dialogRef}
+      className="qibla-dialog"
+      aria-labelledby="qibla-title"
+      onClose={onClose}
+      onPointerDown={(event) => {
+        pointerDownInsideRef.current = event.target !== dialogRef.current;
+      }}
+      onPointerCancel={() => {
+        pointerDownInsideRef.current = false;
+      }}
+      onClick={(event) => {
+        const startedInside = pointerDownInsideRef.current;
+        pointerDownInsideRef.current = false;
+        if (event.target === dialogRef.current && !startedInside) {
+          onClose();
+        }
+      }}
+    >
+      <div className="qibla-dialog-inner">
       <h2 id="qibla-title" className="screen-title">
         Qibla direction
       </h2>
@@ -89,6 +112,7 @@ export function QiblaModal({ open, onClose, schedule, location }: QiblaModalProp
       <button type="button" className="btn" onClick={onClose}>
         Close Qibla
       </button>
+      </div>
     </dialog>
   );
 }
