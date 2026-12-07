@@ -112,8 +112,8 @@ enum WidgetHelpers {
             return "\(past.name) \(past.formattedTime)"
         }
         if let prevDate = snapshot.previousPrayerDate {
-            let zone = PrayerEngine.timeZone(of: snapshot.settings.location)
-            let formatted = PrayerEngine.formatTime(prevDate, timeFormat: snapshot.settings.timeFormat, timeZone: zone)
+            let zone = PrayerEngine.timeZone(of: SharedStore.shared.loadSettings().location)
+            let formatted = PrayerEngine.formatTime(prevDate, timeFormat: snapshot.timeFormat, timeZone: zone)
             return "\(PrayerId.isha.displayName) \(formatted)"
         }
         return obligatory.last.map { "\($0.name) \($0.formattedTime)" }
