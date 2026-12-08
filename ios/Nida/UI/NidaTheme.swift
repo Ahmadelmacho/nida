@@ -17,34 +17,34 @@ struct NidaPalette: Equatable {
 
     static let dark = NidaPalette(
         isDark: true,
-        bg: Color(hex: 0x111110),
-        surface: Color(hex: 0x181715),
-        surfaceRaised: Color(hex: 0x22201D),
-        ink: Color(hex: 0xF3F0E8),
-        ink2: Color(hex: 0xA8A296),
-        ink3: Color(hex: 0x969085),
-        accent: Color(hex: 0xDE9F48),
-        accentSoft: Color(hex: 0x261F15),
-        onTime: Color(hex: 0x6FB387),
-        missed: Color(hex: 0xCF6E64),
-        border: Color(hex: 0x3A3630),
-        fieldBorder: Color(hex: 0x6D665A)
+        bg: Color(hex: 0x0F0E0D),
+        surface: Color(hex: 0x191815),
+        surfaceRaised: Color(hex: 0x23211D),
+        ink: Color(hex: 0xF5F2EB),
+        ink2: Color(hex: 0xACA69A),
+        ink3: Color(hex: 0x969084),
+        accent: Color(hex: 0xE2A54C),
+        accentSoft: Color(hex: 0x292116),
+        onTime: Color(hex: 0x61BA84),
+        missed: Color(hex: 0xDC7665),
+        border: Color(hex: 0x2E2B26),
+        fieldBorder: Color(hex: 0x767065)
     )
 
     static let light = NidaPalette(
         isDark: false,
-        bg: Color(hex: 0xF8F7F4),
-        surface: Color(hex: 0xEFEDE8),
-        surfaceRaised: Color(hex: 0xFFFFFF),
-        ink: Color(hex: 0x171614),
-        ink2: Color(hex: 0x57534D),
-        ink3: Color(hex: 0x666058),
-        accent: Color(hex: 0x9A5B13),
-        accentSoft: Color(hex: 0xF4ECDE),
-        onTime: Color(hex: 0x2E7D52),
-        missed: Color(hex: 0xB84A40),
-        border: Color(hex: 0xDED8CD),
-        fieldBorder: Color(hex: 0x787064)
+        bg: Color(hex: 0xF4F2EC),
+        surface: Color(hex: 0xFFFFFF),
+        surfaceRaised: Color(hex: 0xF1EEE8),
+        ink: Color(hex: 0x181613),
+        ink2: Color(hex: 0x5D584F),
+        ink3: Color(hex: 0x635D54),
+        accent: Color(hex: 0x9C5C10),
+        accentSoft: Color(hex: 0xF7EFE2),
+        onTime: Color(hex: 0x26794D),
+        missed: Color(hex: 0xBE4434),
+        border: Color(hex: 0xE4DED4),
+        fieldBorder: Color(hex: 0x847D72)
     )
 
     var onAccent: Color {
@@ -103,6 +103,12 @@ struct NidaCardModifier: ViewModifier {
             .background(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(highlighted ? palette.accentSoft : palette.surface)
+                    .shadow(
+                        color: palette.isDark ? Color.black.opacity(0.32) : Color(hex: 0x181613).opacity(0.06),
+                        radius: 14,
+                        x: 0,
+                        y: 6
+                    )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)

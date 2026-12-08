@@ -47,34 +47,34 @@ data class NidaPalette(
 
 val DarkNidaPalette = NidaPalette(
     isDark = true,
-    bg = Color(0xFF111110),
-    surface = Color(0xFF181715),
-    surfaceRaised = Color(0xFF22201D),
-    ink = Color(0xFFF3F0E8),
-    ink2 = Color(0xFFA8A296),
-    ink3 = Color(0xFF969085),
-    accent = Color(0xFFDE9F48),
-    accentSoft = Color(0xFF261F15),
-    onTime = Color(0xFF6FB387),
-    missed = Color(0xFFCF6E64),
-    border = Color(0xFF3A3630),
-    fieldBorder = Color(0xFF6D665A)
+    bg = Color(0xFF0F0E0D),
+    surface = Color(0xFF191815),
+    surfaceRaised = Color(0xFF23211D),
+    ink = Color(0xFFF5F2EB),
+    ink2 = Color(0xFFACA69A),
+    ink3 = Color(0xFF969084),
+    accent = Color(0xFFE2A54C),
+    accentSoft = Color(0xFF292116),
+    onTime = Color(0xFF61BA84),
+    missed = Color(0xFFDC7665),
+    border = Color(0xFF2E2B26),
+    fieldBorder = Color(0xFF767065)
 )
 
 val LightNidaPalette = NidaPalette(
     isDark = false,
-    bg = Color(0xFFF8F7F4),
-    surface = Color(0xFFEFEDE8),
-    surfaceRaised = Color(0xFFFFFFFF),
-    ink = Color(0xFF171614),
-    ink2 = Color(0xFF57534D),
-    ink3 = Color(0xFF666058),
-    accent = Color(0xFF9A5B13),
-    accentSoft = Color(0xFFF4ECDE),
-    onTime = Color(0xFF2E7D52),
-    missed = Color(0xFFB84A40),
-    border = Color(0xFFDED8CD),
-    fieldBorder = Color(0xFF787064)
+    bg = Color(0xFFF4F2EC),
+    surface = Color(0xFFFFFFFF),
+    surfaceRaised = Color(0xFFF1EEE8),
+    ink = Color(0xFF181613),
+    ink2 = Color(0xFF5D584F),
+    ink3 = Color(0xFF635D54),
+    accent = Color(0xFF9C5C10),
+    accentSoft = Color(0xFFF7EFE2),
+    onTime = Color(0xFF26794D),
+    missed = Color(0xFFBE4434),
+    border = Color(0xFFE4DED4),
+    fieldBorder = Color(0xFF847D72)
 )
 
 val LocalNidaPalette = staticCompositionLocalOf { DarkNidaPalette }

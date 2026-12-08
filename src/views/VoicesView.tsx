@@ -162,7 +162,7 @@ export function VoicesView({
             : 'No voices match this filter.'}
         </p>
       ) : (
-        <ul aria-label="Voice list">
+        <ul className="voice-list" aria-label="Voice list">
           {visible.map((voice) => {
             const playing = audio.isPlaying && audio.voiceId === voice.id;
             const installed = isInstalled(voice);

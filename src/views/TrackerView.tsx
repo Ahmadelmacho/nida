@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { PRAYER_NAMES } from '../lib/format';
 import { trackerKey, useTracker } from '../lib/hooks';
 import type { PrayerId, PrayerMark } from '../types/nida';
@@ -51,15 +51,25 @@ const markWords = (mark: PrayerMark | undefined): string => MARK_WORDS[mark ?? '
 
 export function PrayerCheckCircle({ status, size }: PrayerCheckCircleProps) {
   const glyph = size ? size * GLYPH_RATIO : undefined;
+  const previousRef = useRef<PrayerMark | null | undefined>(status);
+  const [animate, setAnimate] = useState(false);
+  if (previousRef.current !== status) {
+    previousRef.current = status;
+    if (status && !animate) {
+      setAnimate(true);
+    }
+  }
   return (
     <span
       className="pcheck"
       data-status={status ?? 'unset'}
+      data-animate={animate && Boolean(status) ? 'true' : undefined}
       style={size ? { width: size, height: size } : undefined}
       aria-hidden="true"
     >
       {status && (
         <svg
+          key={status}
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
@@ -123,7 +133,7 @@ export function TrackerView({ todayIso }: TrackerViewProps) {
       </div>
 
       <section
-        className="tracker-today mb-4 flex flex-wrap gap-1 border-y border-(--line) py-2"
+        className="tracker-today mb-4"
         aria-label="Today's prayers"
       >
         {TRACKED_PRAYERS.map((prayerId) => {
@@ -133,7 +143,7 @@ export function TrackerView({ todayIso }: TrackerViewProps) {
             <button
               key={prayerId}
               type="button"
-              className="tracker-today-btn flex min-w-20 flex-1 flex-col items-center gap-1 rounded-md py-2 transition-colors hover:bg-(--surface) disabled:pointer-events-none data-[dim=true]:opacity-40"
+              className="tracker-today-btn flex flex-col items-center gap-1 py-2.5 disabled:pointer-events-none data-[dim=true]:opacity-40"
               disabled={blocked}
               data-dim={Boolean(loadError)}
               aria-label={`${name} today, ${markWords(mark).toLowerCase()}`}

@@ -10,9 +10,9 @@ interface SolarArcProps {
 }
 
 const DAY_MINUTES = 1440;
-const HEIGHT = 140;
-const PAD_TOP = 12;
-const PAD_BOTTOM = 24;
+const HEIGHT = 116;
+const PAD_TOP = 14;
+const PAD_BOTTOM = 22;
 const FALLBACK_WIDTH = 760;
 const KEY_STEP_MINUTES = 10;
 const KEY_LEAP_MINUTES = 60;
@@ -48,8 +48,54 @@ function tickLabel(minutes: number, timeFormat: TimeFormat): string {
   return `${hour % 12 === 0 ? 12 : hour % 12} ${hour < 12 ? 'AM' : 'PM'}`;
 }
 
+export function computeDaylightMinutes(curve: SolarPoint[]): number | null {
+  if (curve.length < 2) {
+    return null;
+  }
+  const sorted = [...curve].sort((first, second) => first.minutes - second.minutes);
+  let total = 0;
+  for (let index = 1; index < sorted.length; index += 1) {
+    const prev = sorted[index - 1];
+    const curr = sorted[index];
+    if (
+      !Number.isFinite(prev.minutes) ||
+      !Number.isFinite(curr.minutes) ||
+      !Number.isFinite(prev.altitudeDeg) ||
+      !Number.isFinite(curr.altitudeDeg)
+    ) {
+      return null;
+    }
+    const dt = curr.minutes - prev.minutes;
+    if (dt <= 0) {
+      continue;
+    }
+    if (prev.altitudeDeg >= 0 && curr.altitudeDeg >= 0) {
+      total += dt;
+    } else if (prev.altitudeDeg < 0 && curr.altitudeDeg > 0) {
+      const fractionAbove = curr.altitudeDeg / (curr.altitudeDeg - prev.altitudeDeg);
+      total += dt * fractionAbove;
+    } else if (prev.altitudeDeg > 0 && curr.altitudeDeg < 0) {
+      const fractionAbove = prev.altitudeDeg / (prev.altitudeDeg - curr.altitudeDeg);
+      total += dt * fractionAbove;
+    }
+  }
+  const rounded = Math.round(total);
+  return rounded > 0 && rounded <= DAY_MINUTES ? rounded : null;
+}
+
+export function formatDaylightDuration(curve: SolarPoint[]): string | null {
+  const minutesTotal = computeDaylightMinutes(curve);
+  if (minutesTotal === null) {
+    return null;
+  }
+  const hours = Math.floor(minutesTotal / 60);
+  const minutes = minutesTotal % 60;
+  return `${hours}h ${String(minutes).padStart(2, '0')}m daylight`;
+}
+
 export function SolarArc({ schedule, nowMinutes, timeFormat }: SolarArcProps) {
   const clipId = useId();
+  const gradId = useId();
   const stage = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(FALLBACK_WIDTH);
   const [scrub, setScrub] = useState<number | null>(null);
@@ -104,6 +150,7 @@ export function SolarArc({ schedule, nowMinutes, timeFormat }: SolarArcProps) {
   const elapsed = [...curve.filter((item) => item.minutes < now), sun];
   const upcoming = [sun, ...curve.filter((item) => item.minutes > now)];
   const daylight = `${line(curve)} L${width} ${horizonY.toFixed(1)} L0 ${horizonY.toFixed(1)} Z`;
+  const daylightSpan = formatDaylightDuration(curve);
 
   const probe = scrub === null ? null : point(scrub);
   const nearest =
@@ -158,7 +205,15 @@ export function SolarArc({ schedule, nowMinutes, timeFormat }: SolarArcProps) {
 
   return (
     <section className="solar-arc" aria-label="Solar arc">
-      <p className="solar-arc-readout">{readout}</p>
+      <div className="solar-arc-head">
+        <div className="solar-arc-title">
+          <span>Sun path</span>
+          {daylightSpan && <span className="solar-arc-daylight-badge">{daylightSpan}</span>}
+        </div>
+        <p className="solar-arc-readout" data-scrubbing={probe !== null}>
+          {readout}
+        </p>
+      </div>
       <div
         ref={stage}
         className="solar-arc-stage"
@@ -175,10 +230,16 @@ export function SolarArc({ schedule, nowMinutes, timeFormat }: SolarArcProps) {
         onKeyDown={handleKeyDown}
       >
         <svg viewBox={`0 0 ${width} ${HEIGHT}`} height={HEIGHT} aria-hidden="true">
-          <clipPath id={clipId}>
-            <rect x="0" y="0" width={width} height={horizonY} />
-          </clipPath>
-          <path className="solar-arc-daylight" d={daylight} clipPath={`url(#${clipId})`} />
+          <defs>
+            <linearGradient id={gradId} gradientUnits="userSpaceOnUse" x1="0" y1={PAD_TOP} x2="0" y2={horizonY}>
+              <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.24" />
+              <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.01" />
+            </linearGradient>
+            <clipPath id={clipId}>
+              <rect x="0" y="0" width={width} height={horizonY} />
+            </clipPath>
+          </defs>
+          <path className="solar-arc-daylight" d={daylight} clipPath={`url(#${clipId})`} style={{ fill: `url(#${gradId})` }} />
           <line className="solar-arc-horizon" x1="0" x2={width} y1={horizonY} y2={horizonY} />
           <path className="solar-arc-upcoming" d={line(upcoming)} />
           <path className="solar-arc-elapsed" d={line(elapsed)} />
@@ -187,24 +248,28 @@ export function SolarArc({ schedule, nowMinutes, timeFormat }: SolarArcProps) {
               key={minutes}
               className="solar-arc-tick"
               x={x(minutes)}
-              y={HEIGHT - 6}
+              y={HEIGHT - 4}
               textAnchor={index === 0 ? 'start' : index === TICK_MINUTES.length - 1 ? 'end' : 'middle'}
             >
               {tickLabel(minutes, timeFormat)}
             </text>
           ))}
-          {schedule.prayers.map((prayer) => (
-            <circle
-              key={prayer.id}
-              className="solar-arc-prayer"
-              data-past={prayer.isPast}
-              data-next={prayer.isNext}
-              cx={x(prayer.minutesFromMidnight)}
-              cy={y(altitudeAt(curve, prayer.minutesFromMidnight))}
-              r="3.5"
-            />
-          ))}
-          <circle className="solar-arc-sun" cx={x(sun.minutes)} cy={y(sun.altitudeDeg)} r="5.5" />
+          {schedule.prayers.map((prayer) => {
+            const isHighlighted = nearest?.id === prayer.id;
+            return (
+              <circle
+                key={prayer.id}
+                className="solar-arc-prayer"
+                data-past={prayer.isPast}
+                data-next={prayer.isNext}
+                cx={x(prayer.minutesFromMidnight)}
+                cy={y(altitudeAt(curve, prayer.minutesFromMidnight))}
+                r={isHighlighted || prayer.isNext ? '4.5' : '3.25'}
+              />
+            );
+          })}
+          <circle className="solar-arc-sun-halo" cx={x(sun.minutes)} cy={y(sun.altitudeDeg)} r="10" />
+          <circle className="solar-arc-sun" cx={x(sun.minutes)} cy={y(sun.altitudeDeg)} r="5" />
           {probe && (
             <g>
               <line
@@ -214,7 +279,7 @@ export function SolarArc({ schedule, nowMinutes, timeFormat }: SolarArcProps) {
                 y1={PAD_TOP - 6}
                 y2={HEIGHT - PAD_BOTTOM + 4}
               />
-              <circle className="solar-arc-probe" cx={x(probe.minutes)} cy={y(probe.altitudeDeg)} r="3.5" />
+              <circle className="solar-arc-probe" cx={x(probe.minutes)} cy={y(probe.altitudeDeg)} r="4" />
             </g>
           )}
         </svg>

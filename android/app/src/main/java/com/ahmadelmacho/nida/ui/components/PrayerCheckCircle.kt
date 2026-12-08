@@ -1,5 +1,8 @@
 package com.ahmadelmacho.nida.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -8,7 +11,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -18,6 +25,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -32,10 +40,33 @@ import com.ahmadelmacho.nida.ui.theme.LocalNidaPalette
 fun PrayerCheckCircle(
     status: PrayerMark?,
     modifier: Modifier = Modifier,
-    circleSize: Dp = 26.dp
+    circleSize: Dp = 26.dp,
+    bounceKey: Int = 0
 ) {
     val palette = LocalNidaPalette.current
-    Canvas(modifier = modifier.size(circleSize)) {
+    val scaleAnim = remember { Animatable(1f) }
+
+    LaunchedEffect(bounceKey) {
+        if (bounceKey <= 0) return@LaunchedEffect
+        scaleAnim.snapTo(0.78f)
+        scaleAnim.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMedium
+            )
+        )
+    }
+
+    Canvas(
+        modifier = modifier
+            .size(circleSize)
+            .graphicsLayer {
+                val scale = scaleAnim.value
+                scaleX = scale
+                scaleY = scale
+            }
+    ) {
         val diameter = size.minDimension
         val radius = diameter / 2f
         val strokeWidth = (diameter * 0.085f).coerceIn(1.5.dp.toPx(), 2.6.dp.toPx())
@@ -65,7 +96,7 @@ fun PrayerCheckCircle(
                 }
                 drawPath(
                     path = checkPath,
-                    color = palette.bg,
+                    color = palette.surface,
                     style = Stroke(
                         width = glyphStroke,
                         cap = StrokeCap.Round,
@@ -75,6 +106,11 @@ fun PrayerCheckCircle(
             }
 
             PrayerMark.LATE -> {
+                drawCircle(
+                    color = palette.accentSoft,
+                    radius = radius,
+                    center = center
+                )
                 drawCircle(
                     color = palette.accent,
                     radius = radius - strokeWidth / 2f,
@@ -98,6 +134,11 @@ fun PrayerCheckCircle(
             }
 
             PrayerMark.MISSED -> {
+                drawCircle(
+                    color = palette.missed.copy(alpha = 0.12f),
+                    radius = radius,
+                    center = center
+                )
                 drawCircle(
                     color = palette.missed,
                     radius = radius - strokeWidth / 2f,
@@ -136,6 +177,7 @@ fun PrayerCheckButton(
 ) {
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
+    var bounceCount by remember { mutableIntStateOf(0) }
     Box(
         modifier = modifier
             .size(touchSize)
@@ -150,11 +192,12 @@ fun PrayerCheckButton(
                 interactionSource = interactionSource,
                 indication = ripple(bounded = true, radius = touchSize / 2)
             ) {
+                bounceCount += 1
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onClick()
             },
         contentAlignment = Alignment.Center
     ) {
-        PrayerCheckCircle(status = status, circleSize = circleSize)
+        PrayerCheckCircle(status = status, circleSize = circleSize, bounceKey = bounceCount)
     }
 }

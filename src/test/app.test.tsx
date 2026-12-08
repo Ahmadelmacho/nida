@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
 import { OdometerClock } from '../components/OdometerClock';
 import { SnoozeBanner } from '../components/SnoozeBanner';
+import { formatDaylightDuration } from '../components/SolarArc';
 import { monthToCsv } from '../lib/csv';
 import { createDefaultSettings, emit, resetFallback } from '../lib/fallback';
 import { buildDaySchedule, buildMonthSchedule, buildUpcomingOccasions } from '../lib/fallbackSchedule';
@@ -21,6 +22,7 @@ import type {
   VoiceCatalogItem
 } from '../types/nida';
 import { CalendarView } from '../views/CalendarView';
+import { prayerWindowProgress } from '../views/TodayView';
 import { TrackerView } from '../views/TrackerView';
 
 const DUBAI_MORNING = new Date('2026-06-15T06:00:00Z');
@@ -162,6 +164,59 @@ describe('fallback prayer calculation', () => {
     expect(formatClock(927, '12h')).toBe('3:27 PM');
     expect(formatClock(927, '24h')).toBe('15:27');
   });
+
+  it('computes prayer window progress accurately after Isha, between Fajr and Sunrise, and during the day', () => {
+    const settings = createDefaultSettings();
+    const afterIsha = buildDaySchedule(settings, new Set(), new Date('2026-06-15T18:00:00Z'));
+    const afterIshaProgress = prayerWindowProgress(afterIsha, afterIsha.secondsToNext);
+    expect(afterIshaProgress).not.toBeNull();
+    expect(afterIshaProgress!.startLabel).toMatch(/^Isha /);
+    expect(afterIshaProgress!.endLabel).toMatch(/^Fajr /);
+    expect(afterIshaProgress!.ratio).toBeGreaterThan(0.05);
+    expect(afterIshaProgress!.ratio).toBeLessThan(0.6);
+
+    const fajrWindow = buildDaySchedule(settings, new Set(), new Date('2026-06-15T00:30:00Z'));
+    const fajrProgress = prayerWindowProgress(fajrWindow, fajrWindow.secondsToNext);
+    expect(fajrProgress).not.toBeNull();
+    expect(fajrProgress!.startLabel).toMatch(/^Fajr /);
+    expect(fajrProgress!.endLabel).toMatch(/^Dhuhr /);
+    expect(fajrProgress!.ratio).toBeGreaterThan(0);
+    expect(fajrProgress!.ratio).toBeLessThan(0.5);
+
+    const beforeFajr = buildDaySchedule(settings, new Set(), new Date('2026-06-14T22:00:00Z'));
+    const beforeFajrProgress = prayerWindowProgress(beforeFajr, beforeFajr.secondsToNext);
+    expect(beforeFajrProgress).not.toBeNull();
+    expect(beforeFajrProgress!.startLabel).toBe('Midnight');
+    expect(beforeFajrProgress!.endLabel).toMatch(/^Fajr /);
+    expect(beforeFajrProgress!.ratio).toBeGreaterThan(0.3);
+    expect(beforeFajrProgress!.ratio).toBeLessThan(0.8);
+  });
+
+  it('computes daylight duration from the solar curve across midnight and polar extremes', () => {
+    const schedule = buildDaySchedule(createDefaultSettings(), new Set(), DUBAI_MORNING);
+    expect(formatDaylightDuration(schedule.solarCurve)).toMatch(/^\d+h \d{2}m daylight$/);
+    expect(
+      formatDaylightDuration([
+        { minutes: 0, altitudeDeg: 10 },
+        { minutes: 1440, altitudeDeg: 10 }
+      ])
+    ).toBe('24h 00m daylight');
+    expect(
+      formatDaylightDuration([
+        { minutes: 0, altitudeDeg: -10 },
+        { minutes: 1440, altitudeDeg: -10 }
+      ])
+    ).toBeNull();
+    expect(
+      formatDaylightDuration([
+        { minutes: 0, altitudeDeg: 5 },
+        { minutes: 60, altitudeDeg: -5 },
+        { minutes: 180, altitudeDeg: -5 },
+        { minutes: 300, altitudeDeg: 5 },
+        { minutes: 1440, altitudeDeg: 5 }
+      ])
+    ).toBe('20h 30m daylight');
+  });
 });
 
 describe('MainWindow', () => {
@@ -176,6 +231,7 @@ describe('MainWindow', () => {
     expect(within(timetable).getAllByRole('button', { name: /^Mark \w+ prayer$/ })).toHaveLength(5);
 
     const slider = screen.getByRole('slider', { name: 'Scrub through the day' });
+    expect(timetable.compareDocumentPosition(slider) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(container.querySelectorAll('.solar-arc-prayer')).toHaveLength(6);
     expect(container.querySelector('.solar-arc-elapsed')?.getAttribute('d')).toMatch(/^M0\.0 /);
     expect(slider.getAttribute('aria-valuetext')).toMatch(/^Now /);

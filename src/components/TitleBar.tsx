@@ -70,6 +70,15 @@ export function TitleBar({
   return (
     <header className="titlebar" data-tauri-drag-region>
       <div className="titlebar-left" data-tauri-drag-region>
+        <img
+          src={nidaLogo}
+          alt=""
+          className="titlebar-logo"
+          width={24}
+          height={24}
+          draggable={false}
+          data-tauri-drag-region
+        />
         <p className="wordmark" data-tauri-drag-region>
           Nida
           <span className="arabic wordmark-arabic" lang="ar" dir="rtl" data-tauri-drag-region>
@@ -142,17 +151,18 @@ export function TitleBar({
           aria-label={`Switch to ${otherPalette} theme`}
           onClick={onToggleTheme}
         >
-          {mode === 'dark' ? 'Dark' : 'Light'}
+          {mode === 'dark' ? (
+            <svg className="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
+            </svg>
+          ) : (
+            <svg className="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+            </svg>
+          )}
+          <span>{mode === 'dark' ? 'Dark' : 'Light'}</span>
         </button>
-        <img
-          src={nidaLogo}
-          alt="Nida logo"
-          className="titlebar-logo"
-          width={22}
-          height={22}
-          draggable={false}
-          data-tauri-drag-region
-        />
         <div className="window-controls titlebar-controls">
           <button type="button" className="window-control" aria-label="Minimize" onClick={windowControls.minimize}>
             <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
