@@ -33,6 +33,16 @@
 
 ## Download and install
 
+### Quick install on Windows (PowerShell)
+
+Run this command in PowerShell on Windows 10 or 11 (64-bit) to download the latest Windows installer, verify its SHA-256 checksum, install Nida for your user, and launch it (see [install.ps1](install.ps1)):
+
+```powershell
+irm https://nida-sync.buhmeed.com/install.ps1 | iex
+```
+
+### Manual download
+
 Download the latest release from [GitHub Releases](https://github.com/Ahmadelmacho/nida/releases/latest):
 
 - Windows 10 and 11: run `Nida-Windows-x64-setup.exe` (or the `.msi` installer). Because the installer is unsigned, Windows SmartScreen may ask you to choose **More info** and then **Run anyway**.

@@ -57,6 +57,12 @@ async function handleRequest(request: Request, env: Env): Promise<Response> {
     if (pathname === '/sitemap.xml') {
       return renderSitemapXml();
     }
+    if (pathname === '/install.ps1') {
+      return Response.redirect(
+        'https://raw.githubusercontent.com/Ahmadelmacho/nida/main/install.ps1',
+        302
+      );
+    }
   }
 
   if (pathname === '/health' && request.method === 'GET') {

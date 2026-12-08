@@ -24,7 +24,23 @@ if ($running) {
 }
 
 Invoke-Step 'pnpm build' { pnpm build }
-Invoke-Step 'pnpm tauri build' { pnpm tauri build }
+
+$localSigningKey = Join-Path $HOME '.tauri\nida.key'
+if (-not $env:TAURI_SIGNING_PRIVATE_KEY -and -not $env:TAURI_SIGNING_PRIVATE_KEY_PATH -and (Test-Path -LiteralPath $localSigningKey)) {
+    $env:TAURI_SIGNING_PRIVATE_KEY_PATH = $localSigningKey
+}
+
+if ($env:TAURI_SIGNING_PRIVATE_KEY -or $env:TAURI_SIGNING_PRIVATE_KEY_PATH) {
+    Invoke-Step 'pnpm tauri build' { pnpm tauri build }
+} else {
+    $unsignedConfig = Join-Path ([IO.Path]::GetTempPath()) ('nida-tauri-unsigned-' + [Guid]::NewGuid().ToString('N') + '.json')
+    Set-Content -LiteralPath $unsignedConfig -Value '{"bundle":{"createUpdaterArtifacts":false}}' -Encoding UTF8
+    try {
+        Invoke-Step 'pnpm tauri build (unsigned updater)' { pnpm tauri build --config $unsignedConfig }
+    } finally {
+        Remove-Item -LiteralPath $unsignedConfig -Force -ErrorAction SilentlyContinue
+    }
+}
 
 $release = Join-Path $PSScriptRoot 'src-tauri\target\release'
 $exe = Get-Item (Join-Path $release 'nida.exe')

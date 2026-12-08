@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.check.outputs.version }}
+      signpath_enabled: ${{ steps.check.outputs.signpath_enabled }}
     steps:
       - uses: actions/checkout@v4
       - name: Check version and updater config
@@ -20,6 +21,8 @@ jobs:
         shell: bash
         env:
           SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORG_ID: ${{ secrets.SIGNPATH_ORG_ID }}
         run: |
           VERSION=$(node -e "const c=require('./src-tauri/tauri.conf.json'); console.log(c.version)")
           PUBKEY=$(node -e "const c=require('./src-tauri/tauri.conf.json'); console.log(c.plugins?.updater?.pubkey || '')")
@@ -33,12 +36,18 @@ jobs:
             exit 1
           fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          if [[ -n "${SIGNPATH_API_TOKEN}" && -n "${SIGNPATH_ORG_ID}" ]]; then
+            echo "signpath_enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signpath_enabled=false" >> "$GITHUB_OUTPUT"
+          fi
 
   release:
     name: Build (${{ matrix.platform }})
     needs: preflight
     permissions:
       contents: write
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -88,6 +97,64 @@ jobs:
           includeUpdaterJson: true
           updaterJsonPreferNsis: true
           args: ${{ matrix.args }}
+      - name: Upload unsigned Windows installers for SignPath
+        id: upload_unsigned_windows
+        if: matrix.platform == 'windows-latest' && needs.preflight.outputs.signpath_enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installers-unsigned
+          path: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
+      - name: Sign Windows installers with SignPath
+        if: matrix.platform == 'windows-latest' && needs.preflight.outputs.signpath_enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORG_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'nida' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIG_SLUG || 'windows-installers' }}
+          github-artifact-id: ${{ steps.upload_unsigned_windows.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-windows
+      - name: Verify Windows signatures and re-sign updater artifact
+        if: matrix.platform == 'windows-latest' && needs.preflight.outputs.signpath_enabled == 'true'
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APP_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path signed-windows-flat -Force | Out-Null
+          $files = Get-ChildItem -Path signed-windows -Recurse -File | Where-Object { $_.Extension -in '.exe', '.msi' }
+          if ($files.Count -eq 0) {
+            throw 'No signed Windows installers found in SignPath output.'
+          }
+          foreach ($file in $files) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if ($sig.Status -ne 'Valid') {
+              throw "Invalid Authenticode signature on $($file.Name): $($sig.Status)"
+            }
+            Copy-Item -LiteralPath $file.FullName -Destination (Join-Path 'signed-windows-flat' $file.Name) -Force
+          }
+          $setupExe = Get-ChildItem -Path signed-windows-flat -Filter '*-setup.exe' | Select-Object -First 1
+          if (-not $setupExe) {
+            throw 'No signed NSIS setup installer found for Tauri updater re-signing.'
+          }
+          pnpm tauri signer sign --app-version $env:APP_VERSION $setupExe.FullName
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to re-sign $($setupExe.Name) for Tauri updater."
+          }
+      - name: Upload signed Windows installers
+        if: matrix.platform == 'windows-latest' && needs.preflight.outputs.signpath_enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installers-signed
+          path: signed-windows-flat/*
+          if-no-files-found: error
 
   android:
     name: Build (Android APK)
@@ -123,8 +190,46 @@ jobs:
     needs: [preflight, release, android]
     permissions:
       contents: write
+      actions: read
     runs-on: ubuntu-latest
     steps:
+      - name: Download signed Windows installers
+        if: needs.preflight.outputs.signpath_enabled == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-installers-signed
+          path: signed-windows
+      - name: Upload signed Windows installers and refresh latest.json
+        if: needs.preflight.outputs.signpath_enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: v${{ needs.preflight.outputs.version }}
+        run: |
+          shopt -s nullglob
+          FILES=(signed-windows/*)
+          if [[ ${#FILES[@]} -eq 0 ]]; then
+            echo "No signed Windows files downloaded."
+            exit 1
+          fi
+          gh release upload "$TAG" "${FILES[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          SIG_FILE=$(ls signed-windows/*-setup.exe.sig | head -n 1)
+          if [[ -z "${SIG_FILE}" ]]; then
+            echo "Missing re-signed NSIS updater signature file."
+            exit 1
+          fi
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'latest.json' --dir . --clobber
+          SIG_FILE="$SIG_FILE" node -e "
+            const fs = require('fs');
+            const manifest = JSON.parse(fs.readFileSync('latest.json', 'utf8'));
+            const sig = fs.readFileSync(process.env.SIG_FILE, 'utf8').trim();
+            for (const key of ['windows-x86_64', 'windows-x86_64-nsis']) {
+              if (manifest.platforms && manifest.platforms[key]) {
+                manifest.platforms[key].signature = sig;
+              }
+            }
+            fs.writeFileSync('latest.json', JSON.stringify(manifest, null, 2) + '\n');
+          "
+          gh release upload "$TAG" latest.json --repo "$GITHUB_REPOSITORY" --clobber
       - name: Publish verified draft release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

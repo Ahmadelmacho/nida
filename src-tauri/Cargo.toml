@@ -1,6 +1,6 @@
 [package]
 name = "nida"
-version = "0.2.1"
+version = "0.2.2"
 description = "Nida desktop prayer times and adhan app"
 authors = ["Ahmad"]
 edition = "2024"

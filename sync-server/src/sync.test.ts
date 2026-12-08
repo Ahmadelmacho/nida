@@ -416,4 +416,20 @@ describe('nida-sync crypto and validation', () => {
     expect(preserved.headers.get('Referrer-Policy')).toBeNull();
     expect(preserved.headers.get('X-Frame-Options')).toBeNull();
   });
+
+  it('redirects /install.ps1 to the GitHub raw Windows installer script', async () => {
+    const res = await worker.fetch(
+      new Request('https://nida-sync.buhmeed.com/install.ps1', { method: 'GET' }),
+      {
+        DB: {} as D1Database,
+        USER_SYNC: {} as DurableObjectNamespace,
+        JWT_SECRET: ''
+      }
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get('Location')).toBe(
+      'https://raw.githubusercontent.com/Ahmadelmacho/nida/main/install.ps1'
+    );
+    expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+  });
 });

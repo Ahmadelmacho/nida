@@ -75,6 +75,7 @@ function pageShell(meta: PageMeta, bodyHtml: string): Response {
       .card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:20px 22px;margin:20px 0;}
       .cta{display:inline-block;padding:10px 16px;border-radius:8px;background:var(--accent);color:#111110;font-weight:600;text-decoration:none;font-size:14px;margin-right:10px;margin-top:8px;}
       .cta-secondary{background:transparent;color:var(--ink);border:1px solid var(--line);}
+      pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px 14px;overflow-x:auto;font-size:13px;color:var(--ink);margin:14px 0 0;}
       footer{margin-top:44px;padding-top:18px;border-top:1px solid var(--line);font-size:13px;color:var(--ink3);}
     </style>
   </head>
@@ -146,6 +147,7 @@ export function renderHomePage(): Response {
       </ul>
       <a class="cta" href="https://github.com/Ahmadelmacho/nida/releases/latest" rel="noopener">Download Nida</a>
       <a class="cta cta-secondary" href="/privacy">Read privacy policy</a>
+      <pre><code>irm https://nida-sync.buhmeed.com/install.ps1 | iex</code></pre>
     </div>
     <h2>How Google Sign-In works</h2>
     <p>If you choose <strong>Continue with Google</strong> inside Nida, the app asks only for the basic identity scopes (<code>openid</code>, <code>email</code>, and <code>profile</code>) to identify your account and sync your prayer tracker and preferences across your devices. See the <a href="/privacy">privacy policy</a> for details.</p>`
