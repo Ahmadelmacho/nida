@@ -7,6 +7,13 @@ on:
   pull_request:
     branches:
       - main
+  workflow_dispatch:
+    inputs:
+      include_apple:
+        description: Run iOS and macOS jobs
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -63,6 +70,7 @@ jobs:
 
   ios:
     name: iOS
+    if: github.event_name == 'workflow_dispatch' && inputs.include_apple
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -112,6 +120,7 @@ jobs:
 
   macos:
     name: macOS
+    if: github.event_name == 'workflow_dispatch' && inputs.include_apple
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -130,7 +139,7 @@ jobs:
           workspaces: src-tauri
       - run: pnpm install --frozen-lockfile
       - name: Build macOS universal DMG
-        run: pnpm tauri build --target universal-apple-darwin --bundles dmg
+        run: pnpm tauri build --target universal-apple-darwin --bundles dmg --config '{"bundle":{"createUpdaterArtifacts":false}}'
       - name: Upload macOS DMG artifact
         uses: actions/upload-artifact@v4
         with:
