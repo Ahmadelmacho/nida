@@ -147,7 +147,7 @@ export function SettingsView({
             <div className="settings-card">
               <div className="settings-update-head">
                 <div className="settings-update-version">
-                  <strong>Nida v{updateStatus?.currentVersion ?? '0.2.0'}</strong>
+                  <strong>Nida v{updateStatus?.currentVersion ?? '0.2.1'}</strong>
                   {updateCheck.phase === 'done' && (
                     <span
                       className={
