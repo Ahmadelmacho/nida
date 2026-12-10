@@ -142,7 +142,7 @@ function withWindow(action: (current: ReturnType<typeof getCurrentWindow>) => Pr
 export const windowControls = {
   minimize: () => withWindow((current) => current.minimize()),
   toggleMaximize: () => withWindow((current) => current.toggleMaximize()),
-  closeToTray: () => withWindow((current) => current.hide())
+  closeToTray: () => withWindow((current) => current.close())
 };
 
 export async function pickAudioFile(): Promise<string | null> {

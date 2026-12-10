@@ -4,7 +4,9 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, WebviewWindow, Wry};
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Webview, WebviewWindow, Wry,
+};
 
 pub const TRAY_ID: &str = "nida-tray";
 pub const NAVIGATE_EVENT: &str = "nida://navigate";
@@ -164,10 +166,22 @@ pub fn rebuild_tray(app: &AppHandle) {
     scheduler::refresh(app);
 }
 
+pub fn show_window(window: &WebviewWindow) {
+    let webview: &Webview = window.as_ref();
+    let _ = webview.show();
+    let _ = window.show();
+}
+
+pub fn hide_window(window: &WebviewWindow) {
+    let _ = window.hide();
+    let webview: &Webview = window.as_ref();
+    let _ = webview.hide();
+}
+
 pub fn focus_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
-        let _ = window.show();
+        show_window(&window);
         let _ = window.set_focus();
     }
 }
@@ -245,7 +259,7 @@ pub fn toggle_popover(app: &AppHandle) {
         return;
     }
     position_tray_window(app);
-    let _ = window.show();
+    show_window(&window);
     let _ = window.set_focus();
 }
 
@@ -254,7 +268,7 @@ pub fn hide_popover(app: &AppHandle) {
         && window.is_visible().unwrap_or(false)
     {
         POPOVER_HIDDEN_AT.store(now_ms(), Ordering::Relaxed);
-        let _ = window.hide();
+        hide_window(&window);
     }
 }
 

@@ -257,14 +257,14 @@ fn present(app: &AppHandle, mut alert: ActiveAlert) {
     tray::hide_popover(app);
     if let Some(window) = app.get_webview_window("alert") {
         tray::position_bottom_right(&window);
-        let _ = window.show();
+        tray::show_window(&window);
     }
     let _ = app.emit(ALERT_EVENT, &payload);
 }
 
 fn hide_alert_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("alert") {
-        let _ = window.hide();
+        tray::hide_window(&window);
     }
 }
 

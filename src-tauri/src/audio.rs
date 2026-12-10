@@ -312,7 +312,11 @@ fn worker<F>(
     let mut playing: Option<Playing> = None;
     let mut tokens = 0u64;
     loop {
-        match receiver.recv_timeout(TICK) {
+        let next = match playing {
+            Some(_) => receiver.recv_timeout(TICK),
+            None => receiver.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        match next {
             Ok(Command::Play(request)) => {
                 drop(playing.take());
                 playing = open(request);

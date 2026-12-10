@@ -85,6 +85,9 @@ pub fn run() {
             let handle = app.handle().clone();
             let _ = app_slot.set(handle.clone());
             tray::create(&handle)?;
+            for window in handle.webview_windows().values() {
+                tray::hide_window(window);
+            }
             app.on_menu_event(tray::handle_menu_event);
             let watcher = handle.clone();
             windows_platform::watch_taskbar_created(move || {
@@ -104,7 +107,9 @@ pub fn run() {
                 if window.label() == "alert" {
                     scheduler::dismiss(window.app_handle());
                 }
-                let _ = window.hide();
+                if let Some(webview_window) = window.get_webview_window(window.label()) {
+                    tray::hide_window(&webview_window);
+                }
             }
             WindowEvent::Focused(false) if window.label() == "tray" => {
                 tray::hide_popover(window.app_handle());
