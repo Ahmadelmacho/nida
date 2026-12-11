@@ -186,13 +186,17 @@ export function useSchedule() {
     setError(null);
   }, []);
 
-  const refresh = useCallback(() => {
-    nida
+  const refresh = useCallback((): Promise<boolean> => {
+    return nida
       .getTodaySchedule()
-      .then(accept)
-      .catch((cause) =>
-        setError(errorMessage(cause, 'Prayer times could not be calculated. Check your location and try again.'))
-      );
+      .then((next) => {
+        accept(next);
+        return true;
+      })
+      .catch((cause) => {
+        setError(errorMessage(cause, 'Prayer times could not be calculated. Check your location and try again.'));
+        return false;
+      });
   }, [accept]);
 
   const toggleMute = useCallback(
@@ -408,6 +412,7 @@ export function useTracker(from: string, to: string) {
   const range = `${from}|${to}`;
   const [snapshot, setSnapshot] = useState<{ range: string; marks: Map<string, PrayerMark> } | null>(null);
   const [failed, setFailed] = useState(false);
+  const [reloadFailed, setReloadFailed] = useState(false);
   const [loadFailure, setLoadFailure] = useState<{ range: string; message: string } | null>(null);
   const rangeNow = useRef(range);
   const latest = useRef<Map<string, PrayerMark> | null>(null);
@@ -443,6 +448,8 @@ export function useTracker(from: string, to: string) {
     const accept = (next: Map<string, PrayerMark>): void => {
       confirmed.current.clear();
       latest.current = next;
+      setReloadFailed(false);
+      setLoadFailure(null);
       setSnapshot({ range, marks: next });
     };
     const load = (): void => {
@@ -458,7 +465,7 @@ export function useTracker(from: string, to: string) {
             return;
           }
           if (latest.current) {
-            setFailed(true);
+            setReloadFailed(true);
           } else {
             setLoadFailure({
               range,
@@ -530,6 +537,7 @@ export function useTracker(from: string, to: string) {
 
   const retryLoad = useCallback(() => {
     setLoadFailure(null);
+    setReloadFailed(false);
     reload.current();
   }, []);
 
@@ -537,6 +545,7 @@ export function useTracker(from: string, to: string) {
     marks: marks ?? NO_MARKS,
     loading: marks === null && loadError === null,
     loadError,
+    reloadFailed,
     retryLoad,
     cycleMark,
     setMark,

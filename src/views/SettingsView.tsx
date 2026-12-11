@@ -1,7 +1,8 @@
 import type { VoicesState } from '../lib/hooks';
 import type { SettingsSectionId } from '../lib/tabs';
 import { openExternalUrl } from '../lib/tauri';
-import { formatBytes, formatProgressLabel, updateSummary } from '../lib/updates';
+import { ReleaseNotesList } from '../components/UpdateModal';
+import { formatBytes, formatProgressLabel, parseReleaseNotes, updateSummary } from '../lib/updates';
 import type { UpdateCheck, UpdateInstallState } from '../lib/updates';
 import type { AppSettings, AudioPlaybackState, DaySchedule, SyncStatePayload } from '../types/nida';
 import { AlertsView } from './AlertsView';
@@ -147,7 +148,7 @@ export function SettingsView({
             <div className="settings-card">
               <div className="settings-update-head">
                 <div className="settings-update-version">
-                  <strong>Nida v{updateStatus?.currentVersion ?? '0.2.3'}</strong>
+                  <strong>Nida v{updateStatus?.currentVersion ?? '0.2.4'}</strong>
                   {updateCheck.phase === 'done' && (
                     <span
                       className={
@@ -226,10 +227,12 @@ export function SettingsView({
                 </p>
               )}
 
-              {updateStatus?.notes && (
+              {parseReleaseNotes(updateStatus?.notes).length > 0 && (
                 <div className="update-notes">
-                  <strong>{updateStatus.available ? 'What is new' : 'Update details'}</strong>
-                  <p>{updateStatus.notes}</p>
+                  <strong className="update-notes-heading">
+                    {updateStatus?.available ? 'What is new' : 'Update details'}
+                  </strong>
+                  <ReleaseNotesList notes={updateStatus?.notes} />
                 </div>
               )}
 

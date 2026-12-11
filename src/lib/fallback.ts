@@ -564,8 +564,8 @@ function deleteSyncAccount(): SyncStatePayload {
 
 const UP_TO_DATE: UpdateStatus = {
   available: false,
-  currentVersion: '0.2.3',
-  latestVersion: '0.2.3',
+  currentVersion: '0.2.4',
+  latestVersion: '0.2.4',
   notes: null,
   releaseUrl: 'https://github.com/Ahmadelmacho/nida/releases/latest',
   downloadUrl: null,

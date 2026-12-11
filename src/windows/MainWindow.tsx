@@ -11,7 +11,7 @@ import { useTabShortcuts, useZoom } from '../lib/shortcuts';
 import { TABS, resolveNavigationTarget } from '../lib/tabs';
 import type { SettingsSectionId, TabId } from '../lib/tabs';
 import { nida, onNavigate, onUpdateProgress, onUpdateStatus, openExternalUrl } from '../lib/tauri';
-import { IDLE_UPDATE_INSTALL, formatProgressLabel, updateSummary } from '../lib/updates';
+import { IDLE_UPDATE_INSTALL, formatProgressLabel, formatReleaseHighlight, updateSummary } from '../lib/updates';
 import type { UpdateCheck, UpdateInstallState } from '../lib/updates';
 import { CalendarView } from '../views/CalendarView';
 import { SettingsView } from '../views/SettingsView';
@@ -254,6 +254,7 @@ export function MainWindow() {
     : '';
   const todayIso = schedule?.dateIso ?? localDateIso();
   const updateStatus = updateCheck.phase === 'done' ? updateCheck.status : null;
+  const updateHighlight = useMemo(() => formatReleaseHighlight(updateStatus?.notes), [updateStatus?.notes]);
 
   const contextItems = useMemo<ContextMenuEntry[]>(() => {
     const entries: ContextMenuEntry[] = [];
@@ -481,7 +482,9 @@ export function MainWindow() {
                 />
               </div>
             )}
-            {!updateInstall.note && updateStatus?.notes && <p className="muted-text">{updateStatus.notes}</p>}
+            {!updateInstall.note && updateHighlight && (
+              <p className="muted-text update-toast-sub">{updateHighlight}</p>
+            )}
           </div>
           <div className="update-toast-actions">
             {updateInstall.installed && updateInstall.restartRequired ? (

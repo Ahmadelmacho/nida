@@ -365,7 +365,7 @@ export function TodayView({
           </ul>
         </div>
 
-        {tracker.loadError ? (
+        {tracker.loadError || tracker.reloadFailed ? (
           <p className="field-error today-tracker-error" role="alert">
             Could not load today&apos;s prayer marks.{' '}
             <button type="button" className="btn btn-quiet today-tracker-retry" onClick={tracker.retryLoad}>

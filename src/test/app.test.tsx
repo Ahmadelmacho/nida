@@ -13,6 +13,7 @@ import { useSnoozes, useTracker } from '../lib/hooks';
 import { useTabShortcuts, useZoom } from '../lib/shortcuts';
 import type { TabId } from '../lib/tabs';
 import { nida, onUpdateStatus } from '../lib/tauri';
+import { formatReleaseHighlight, parseReleaseNotes } from '../lib/updates';
 import type {
   ActiveAlertPayload,
   LocationConfig,
@@ -64,7 +65,7 @@ const loadedTodayPrayers = async (): Promise<HTMLElement> => {
 
 const updateStatus = (latestVersion: string | null): UpdateStatus => ({
   available: latestVersion !== null,
-  currentVersion: '0.2.3',
+  currentVersion: '0.2.4',
   latestVersion,
   notes: null
 });
@@ -396,7 +397,7 @@ describe('MainWindow', () => {
 
     await openSettingsSection('Updates & About');
     fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
-    expect(await screen.findByText('Nida 0.2.3 is up to date.')).toBeInTheDocument();
+    expect(await screen.findByText('Nida 0.2.4 is up to date.')).toBeInTheDocument();
   });
 
   it('checks for updates in-place from the right-click menu without changing tabs', async () => {
@@ -408,7 +409,7 @@ describe('MainWindow', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Check for updates' }));
 
     const toast = await screen.findByRole('complementary', { name: 'Update status' });
-    expect(toast).toHaveTextContent('Nida 0.2.3 is up to date.');
+    expect(toast).toHaveTextContent('Nida 0.2.4 is up to date.');
     expect(screen.getByRole('heading', { name: 'Prayer Tracker' })).toBeInTheDocument();
 
     fireEvent.click(within(toast).getByRole('button', { name: 'Dismiss update notification' }));
@@ -418,7 +419,7 @@ describe('MainWindow', () => {
     const stop = onUpdateStatus((status) => seen.push(status));
     act(() => emit('update-status', updateStatus('0.3.0')));
     const availableToast = await screen.findByRole('complementary', { name: 'Update status' });
-    expect(availableToast).toHaveTextContent('Version 0.3.0 is available. You have 0.2.3.');
+    expect(availableToast).toHaveTextContent('Version 0.3.0 is available. You have 0.2.4.');
     expect(screen.getByRole('button', { name: 'Update to Nida 0.3.0' })).toBeInTheDocument();
 
     fireEvent.click(within(availableToast).getByRole('button', { name: 'Details' }));
@@ -435,11 +436,61 @@ describe('MainWindow', () => {
 
     act(() => emit('update-status', updateStatus('0.4.0')));
     const freshToast = await screen.findByRole('complementary', { name: 'Update status' });
-    expect(freshToast).toHaveTextContent('Version 0.4.0 is available. You have 0.2.3.');
+    expect(freshToast).toHaveTextContent('Version 0.4.0 is available. You have 0.2.4.');
     expect(within(freshToast).getByRole('button', { name: 'Install' })).toBeInTheDocument();
 
     stop();
     expect(seen).toEqual([updateStatus('0.3.0'), updateStatus('0.4.0')]);
+  });
+
+  it('formats markdown release notes cleanly in the update toast and details dialog', async () => {
+    const rawNotes = [
+      "## What's Changed",
+      '- **Lower idle CPU usage on desktop:** Hidden main, tray, and alert windows',
+      '  stop painting in the tray.',
+      '- **Docs:** Refreshed `README.md` screenshots.',
+      '',
+      '## Downloads',
+      '### Windows',
+      '- **Installer:** `Nida-Windows-x64-setup.exe`',
+      '### Checksums',
+      '- `SHA256SUMS.txt`'
+    ].join('\n');
+
+    expect(parseReleaseNotes(rawNotes)).toEqual([
+      {
+        title: 'Lower idle CPU usage on desktop',
+        text: 'Hidden main, tray, and alert windows stop painting in the tray.'
+      },
+      {
+        title: 'Docs',
+        text: 'Refreshed README.md screenshots.'
+      }
+    ]);
+    expect(formatReleaseHighlight(rawNotes)).toBe('Lower idle CPU usage on desktop (+1 more)');
+    expect(parseReleaseNotes('## Faster tray startup')).toEqual([{ text: 'Faster tray startup' }]);
+    expect(formatReleaseHighlight('## Faster tray startup')).toBe('Faster tray startup');
+
+    render(<App />);
+    await screen.findByRole('region', { name: 'Next prayer' });
+    act(() =>
+      emit('update-status', {
+        ...updateStatus('0.3.0'),
+        notes: rawNotes
+      })
+    );
+
+    const toast = await screen.findByRole('complementary', { name: 'Update status' });
+    expect(toast).toHaveTextContent('Lower idle CPU usage on desktop (+1 more)');
+    expect(toast.textContent).not.toMatch(/##|Downloads|SHA256SUMS|\*\*/);
+
+    fireEvent.click(within(toast).getByRole('button', { name: 'Details' }));
+    const dialog = screen.getByRole('dialog', { name: 'Nida 0.3.0 is ready' });
+    const items = within(dialog).getAllByRole('listitem');
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent('Lower idle CPU usage on desktop: Hidden main, tray, and alert windows stop painting in the tray.');
+    expect(items[1]).toHaveTextContent('Docs: Refreshed README.md screenshots.');
+    expect(dialog.textContent).not.toMatch(/##|Downloads|SHA256SUMS|\*\*/);
   });
 
   it('routes legacy and tray navigate events into the right Settings section', async () => {
@@ -1016,6 +1067,103 @@ describe('TrayPopoverWindow', () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Stop adhan' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop adhan' })).toBeNull());
+  });
+
+  it('tracks prayers directly from the tray popover and syncs external marks', async () => {
+    window.location.hash = '#/tray';
+    render(<App />);
+    const list = await screen.findByRole('list', { name: "Today's prayers" });
+    await waitFor(() => within(list).getAllByRole('button').forEach((button) => expect(button).toBeEnabled()));
+
+    const fajrButton = within(list).getByRole('button', { name: /^Mark Fajr at / });
+    fireEvent.click(fajrButton);
+    await waitFor(() =>
+      expect(within(list).getByRole('button', { name: /^Fajr at .+, marked on time, click to change$/ })).toBeInTheDocument()
+    );
+
+    fireEvent.click(within(list).getByRole('button', { name: /^Fajr at .+, marked on time, click to change$/ }));
+    await waitFor(() =>
+      expect(within(list).getByRole('button', { name: /^Fajr at .+, marked late, click to change$/ })).toBeInTheDocument()
+    );
+
+    const schedule = await nida.getTodaySchedule();
+    const range = await nida.getTrackerRange(schedule.dateIso, schedule.dateIso);
+    expect(range.entries).toEqual(expect.arrayContaining([{ dateIso: schedule.dateIso, prayerId: 'fajr', status: 'late' }]));
+
+    await nida.setPrayerMark(schedule.dateIso, 'dhuhr', 'on_time');
+    await waitFor(() =>
+      expect(within(list).getByRole('button', { name: /^Dhuhr at .+, marked on time, click to change$/ })).toBeInTheDocument()
+    );
+
+    await nida.toggleMutePrayer('asr');
+    await waitFor(() =>
+      expect(within(list).getByRole('button', { name: /^Mark Asr at .+, muted$/ })).toBeInTheDocument()
+    );
+  });
+
+  it('blocks stale tray marks while a focus schedule refresh is pending across midnight', async () => {
+    window.location.hash = '#/tray';
+    const settings = createDefaultSettings();
+    const yesterday = buildDaySchedule(settings, new Set(), new Date('2026-06-14T18:00:00Z'));
+    const today = buildDaySchedule(settings, new Set(), new Date('2026-06-15T06:00:00Z'));
+
+    let resolveNext!: (schedule: typeof today) => void;
+    let calls = 0;
+    vi.spyOn(nida, 'getTodaySchedule').mockImplementation(() => {
+      calls += 1;
+      if (calls === 1) {
+        return Promise.resolve(yesterday);
+      }
+      return new Promise((resolve) => {
+        resolveNext = resolve;
+      });
+    });
+    const setMarkSpy = vi.spyOn(nida, 'setPrayerMark');
+
+    render(<App />);
+    const list = await screen.findByRole('list', { name: "Today's prayers" });
+    await waitFor(() => within(list).getAllByRole('button').forEach((button) => expect(button).toBeEnabled()));
+
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    const fajrButton = within(list).getByRole('button', { name: /^Mark Fajr at / });
+    expect(fajrButton).toBeDisabled();
+    fireEvent.click(fajrButton);
+    expect(setMarkSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveNext(today);
+    });
+    await waitFor(() => expect(within(list).getByRole('button', { name: /^Mark Fajr at / })).toBeEnabled());
+    fireEvent.click(within(list).getByRole('button', { name: /^Mark Fajr at / }));
+    await waitFor(() => expect(setMarkSpy).toHaveBeenCalledWith(today.dateIso, 'fajr', 'on_time'));
+  });
+
+  it('distinguishes a failed tray focus reload from a save failure and clears it on retry', async () => {
+    window.location.hash = '#/tray';
+    render(<App />);
+    const list = await screen.findByRole('list', { name: "Today's prayers" });
+    await waitFor(() => within(list).getAllByRole('button').forEach((button) => expect(button).toBeEnabled()));
+
+    const originalRange = nida.getTrackerRange.bind(nida);
+    const rangeSpy = vi
+      .spyOn(nida, 'getTrackerRange')
+      .mockRejectedValueOnce(new Error('disk busy'))
+      .mockImplementation(originalRange);
+
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Could not load marks.');
+    expect(alert).not.toHaveTextContent('Could not save prayer mark.');
+
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(rangeSpy).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -1,11 +1,33 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import nidaLogo from '../assets/nida-logo.png';
 import { openExternalUrl } from '../lib/tauri';
-import { formatBytes, formatProgressLabel } from '../lib/updates';
+import { formatBytes, formatProgressLabel, parseReleaseNotes } from '../lib/updates';
 import type { UpdateInstallState } from '../lib/updates';
 import type { UpdateStatus } from '../types/nida';
 
 const RELEASES_URL = 'https://github.com/Ahmadelmacho/nida/releases/latest';
+
+export function ReleaseNotesList({ notes }: { notes: string | null | undefined }) {
+  const items = useMemo(() => parseReleaseNotes(notes), [notes]);
+  if (items.length === 0) {
+    return null;
+  }
+  return (
+    <ul className="update-notes-list">
+      {items.map((item, index) => (
+        <li key={`${item.title ?? ''}-${item.text}-${index}`}>
+          {item.title ? (
+            <>
+              <strong>{item.title}:</strong> {item.text}
+            </>
+          ) : (
+            item.text
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 interface UpdateModalProps {
   open: boolean;
@@ -93,10 +115,10 @@ export function UpdateModal({ open, onClose, status, install, onInstall, onResta
           </button>
         </div>
 
-        {status?.notes && (
+        {parseReleaseNotes(status?.notes).length > 0 && (
           <div className="update-dialog-notes">
-            <strong>What is new</strong>
-            <p>{status.notes}</p>
+            <strong className="update-notes-heading">What is new</strong>
+            <ReleaseNotesList notes={status?.notes} />
           </div>
         )}
 
