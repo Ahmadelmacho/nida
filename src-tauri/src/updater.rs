@@ -306,6 +306,36 @@ async fn check_github_release(current_version: &str) -> Result<UpdateStatus, Str
         .map(|details| details.status)
 }
 
+fn format_signed_updater_error(err: &str, action: &str) -> String {
+    let trimmed = err.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("404")
+        || lower.contains("not found")
+        || lower.contains("valid release json")
+        || lower.contains("missing field")
+        || lower.contains("deserialize")
+    {
+        return "Update metadata is missing or unreadable on GitHub (latest.json). Download the latest release from GitHub.".to_string();
+    }
+    if lower.contains("signature") || lower.contains("pubkey") || lower.contains("minisign") {
+        return "The update signature could not be verified. Download the latest release from GitHub.".to_string();
+    }
+    if lower.contains("error sending request")
+        || lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("dns")
+        || lower.contains("connect")
+        || lower.contains("network")
+    {
+        return format!("Could not {action}. Check your internet connection.");
+    }
+    if trimmed.is_empty() {
+        format!("Could not {action}. Try again later.")
+    } else {
+        format!("Could not {action}: {trimmed}")
+    }
+}
+
 pub async fn check(app: &AppHandle) -> Result<UpdateStatus, String> {
     let current_version = app.package_info().version.to_string();
     if !updater_is_signed(app) {
@@ -317,7 +347,7 @@ pub async fn check(app: &AppHandle) -> Result<UpdateStatus, String> {
         .map_err(|e| e.to_string())?
         .check()
         .await
-        .map_err(|_| "Could not check for updates. Check your internet connection.".to_string())?;
+        .map_err(|e| format_signed_updater_error(&e.to_string(), "check for updates"))?;
 
     let available = update.is_some();
     let latest_version = update
@@ -518,7 +548,7 @@ pub async fn install(app: &AppHandle) -> Result<InstallOutcome, String> {
         .map_err(|e| e.to_string())?
         .check()
         .await
-        .map_err(|_| "Could not verify the update. Check your internet connection.".to_string())?
+        .map_err(|e| format_signed_updater_error(&e.to_string(), "verify the update"))?
         .ok_or_else(|| "Nida is already up to date.".to_string())?;
 
     emit_progress(app, "downloading", 0, None);
@@ -654,5 +684,36 @@ mod tests {
         assert!(parse_sha256_sums(&manifest, "short-hash.exe").is_none());
         assert!(parse_sha256_sums(&manifest, "non-hex.exe").is_none());
         assert!(parse_sha256_sums(&manifest, "").is_none());
+    }
+
+    #[test]
+    fn signed_updater_error_distinguishes_manifest_signature_and_network_failures() {
+        let missing = format_signed_updater_error(
+            "Could not fetch a valid release JSON from the remote",
+            "check for updates",
+        );
+        assert!(missing.contains("latest.json"));
+        assert!(!missing.contains("internet connection"));
+
+        let not_found = format_signed_updater_error(
+            "HTTP status client error (404 Not Found)",
+            "check for updates",
+        );
+        assert!(not_found.contains("latest.json"));
+
+        let sig = format_signed_updater_error(
+            "signature verification failed",
+            "verify the update",
+        );
+        assert!(sig.contains("signature"));
+
+        let net = format_signed_updater_error(
+            "error sending request for url: dns error",
+            "check for updates",
+        );
+        assert_eq!(net, "Could not check for updates. Check your internet connection.");
+
+        let other = format_signed_updater_error("unexpected status 500", "check for updates");
+        assert_eq!(other, "Could not check for updates: unexpected status 500");
     }
 }
