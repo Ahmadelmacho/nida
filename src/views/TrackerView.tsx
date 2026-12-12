@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react';
 import { PRAYER_NAMES } from '../lib/format';
-import { trackerKey, useTracker } from '../lib/hooks';
-import type { PrayerId, PrayerMark } from '../types/nida';
+import { TRACKED_PRAYERS, useTracker } from '../lib/hooks';
+import type { DaySchedule, PrayerMark } from '../types/nida';
 
 interface TrackerViewProps {
   todayIso: string;
+  schedule: DaySchedule | null;
 }
 
 interface PrayerCheckCircleProps {
@@ -18,7 +19,6 @@ const LEGEND_CIRCLE_PX = 16;
 const GLYPH_RATIO = 0.55;
 const CHECK_PATH = 'M5.5 12.5l4.5 4.5 8.5-9.5';
 const CROSS_PATH = 'M7 7l10 10M17 7L7 17';
-const TRACKED_PRAYERS: PrayerId[] = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'];
 const LEGEND_MARKS: PrayerMark[] = ['on_time', 'late', 'missed'];
 
 const MARK_WORDS: Record<PrayerMark | 'unset', string> = {
@@ -85,18 +85,18 @@ export function PrayerCheckCircle({ status, size }: PrayerCheckCircleProps) {
   );
 }
 
-export function TrackerView({ todayIso }: TrackerViewProps) {
+export function TrackerView({ todayIso, schedule }: TrackerViewProps) {
   const [weekOffset, setWeekOffset] = useState(0);
   const days = weekOf(shiftIso(todayIso, weekOffset * 7));
   const from = days[0] < todayIso ? days[0] : todayIso;
   const to = days[6] > todayIso ? days[6] : todayIso;
-  const { marks, loading, loadError, retryLoad, cycleMark, failed } = useTracker(from, to);
+  const { markFor, loading, loadError, retryLoad, cycleMark, failed } = useTracker(from, to, schedule);
   const blocked = loading || Boolean(loadError);
 
   const counts: Record<PrayerMark, number> = { on_time: 0, late: 0, missed: 0 };
   days.forEach((day) =>
     TRACKED_PRAYERS.forEach((prayerId) => {
-      const mark = marks.get(trackerKey(day, prayerId));
+      const mark = markFor(day, prayerId);
       if (mark) {
         counts[mark] += 1;
       }
@@ -137,7 +137,7 @@ export function TrackerView({ todayIso }: TrackerViewProps) {
         aria-label="Today's prayers"
       >
         {TRACKED_PRAYERS.map((prayerId) => {
-          const mark = marks.get(trackerKey(todayIso, prayerId));
+          const mark = markFor(todayIso, prayerId);
           const { name } = PRAYER_NAMES[prayerId];
           return (
             <button
@@ -205,7 +205,7 @@ export function TrackerView({ todayIso }: TrackerViewProps) {
                 <tr key={prayerId}>
                   <th scope="row">{name}</th>
                   {days.map((day) => {
-                    const mark = marks.get(trackerKey(day, prayerId));
+                    const mark = markFor(day, prayerId);
                     const isToday = day === todayIso;
                     return (
                       <td key={day} className={isToday ? 'bg-(--accent-wash)' : undefined} data-today={isToday}>

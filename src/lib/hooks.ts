@@ -20,8 +20,7 @@ const SAVE_DELAY_MS = 200;
 const SCHEDULE_RESYNC_MS = 60000;
 const DUE_RETRY_MS = 1500;
 const DARK_QUERY = '(prefers-color-scheme: dark)';
-const MARK_CYCLE: (PrayerMark | undefined)[] = [undefined, 'on_time', 'late', 'missed'];
-const NO_MARKS: Map<string, PrayerMark> = new Map();
+export const TRACKED_PRAYERS: PrayerId[] = ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'];
 
 export const IDLE_AUDIO: AudioPlaybackState = {
   isPlaying: false,
@@ -219,6 +218,14 @@ export function useSchedule() {
     };
   }, [refresh, accept]);
 
+  useEffect(() => {
+    const nextTime = snapshot?.schedule.nextPrayer?.timestampMs;
+    if (!nextTime) return;
+    const delay = nextTime - Date.now();
+    const timer = window.setTimeout(refresh, delay > 0 ? delay : DUE_RETRY_MS);
+    return () => window.clearTimeout(timer);
+  }, [snapshot, refresh]);
+
   return {
     schedule: snapshot?.schedule ?? null,
     receivedAt: snapshot?.receivedAt ?? 0,
@@ -228,21 +235,11 @@ export function useSchedule() {
   };
 }
 
-export function useLiveSchedule(schedule: DaySchedule | null, receivedAt: number, refresh: () => void) {
+export function useLiveSchedule(schedule: DaySchedule | null, receivedAt: number) {
   const now = useNow(1000);
   const elapsedSeconds = schedule ? Math.max(0, Math.floor((now - receivedAt) / 1000)) : 0;
   const secondsToNext = schedule ? Math.max(0, schedule.secondsToNext - elapsedSeconds) : 0;
   const nowMinutes = schedule ? (schedule.nowMinutes + elapsedSeconds / 60) % 1440 : 0;
-  const due = Boolean(schedule?.nextPrayer) && secondsToNext === 0;
-
-  useEffect(() => {
-    if (!due) {
-      return;
-    }
-    const timer = window.setTimeout(refresh, DUE_RETRY_MS);
-    return () => window.clearTimeout(timer);
-  }, [due, refresh, receivedAt]);
-
   return { secondsToNext, nowMinutes };
 }
 
@@ -402,13 +399,32 @@ export function useSnoozes() {
   return { snoozes, cancelSnooze };
 }
 
-export const trackerKey = (dateIso: string, prayerId: PrayerId): string => `${dateIso}|${prayerId}`;
+const trackerKey = (dateIso: string, prayerId: PrayerId): string => `${dateIso}|${prayerId}`;
 
-export function nextPrayerMark(mark: PrayerMark | undefined): PrayerMark | undefined {
-  return MARK_CYCLE[(MARK_CYCLE.indexOf(mark) + 1) % MARK_CYCLE.length];
+function isExpired(schedule: DaySchedule | null, dateIso: string, prayerId: PrayerId): boolean {
+  if (!schedule || prayerId === 'sunrise' || dateIso > schedule.dateIso) {
+    return false;
+  }
+  if (dateIso === schedule.dateIso) {
+    const next = TRACKED_PRAYERS[TRACKED_PRAYERS.indexOf(prayerId) + 1];
+    return schedule.prayers.some((prayer) => prayer.id === next && prayer.isPast);
+  }
+  if (prayerId !== 'isha' && prayerId !== 'maghrib') return true;
+  const yesterday = new Date(Date.parse(schedule.dateIso) - 86400000).toISOString().slice(0, 10);
+  if (dateIso !== yesterday) return true;
+  if (prayerId === 'isha') {
+    return schedule.prayers.some((prayer) => prayer.id === 'fajr' && prayer.isPast);
+  }
+  return schedule.nextPrayer?.id !== 'isha' || schedule.prayers.some((prayer) => prayer.isNext);
 }
 
-export function useTracker(from: string, to: string) {
+function nextPrayerMark(mark: PrayerMark | undefined, expired: boolean): PrayerMark | null {
+  if (mark === 'on_time') return 'late';
+  if (mark === 'late') return expired ? 'missed' : null;
+  return 'on_time';
+}
+
+export function useTracker(from: string, to: string, schedule: DaySchedule | null) {
   const range = `${from}|${to}`;
   const [snapshot, setSnapshot] = useState<{ range: string; marks: Map<string, PrayerMark> } | null>(null);
   const [failed, setFailed] = useState(false);
@@ -430,7 +446,7 @@ export function useTracker(from: string, to: string) {
       if (rangeNow.current !== range) {
         return false;
       }
-      const next = new Map(latest.current ?? NO_MARKS);
+      const next = new Map(latest.current);
       if (mark) {
         next.set(key, mark);
       } else {
@@ -530,9 +546,11 @@ export function useTracker(from: string, to: string) {
   );
 
   const cycleMark = useCallback(
-    (dateIso: string, prayerId: PrayerId): Promise<void> =>
-      setMark(dateIso, prayerId, nextPrayerMark(latest.current?.get(trackerKey(dateIso, prayerId))) ?? null),
-    [setMark]
+    (dateIso: string, prayerId: PrayerId): Promise<void> => {
+      const current = latest.current?.get(trackerKey(dateIso, prayerId));
+      return setMark(dateIso, prayerId, nextPrayerMark(current, isExpired(schedule, dateIso, prayerId)));
+    },
+    [setMark, schedule]
   );
 
   const retryLoad = useCallback(() => {
@@ -542,7 +560,11 @@ export function useTracker(from: string, to: string) {
   }, []);
 
   return {
-    marks: marks ?? NO_MARKS,
+    markFor(dateIso: string, prayerId: PrayerId): PrayerMark | undefined {
+      if (!marks) return undefined;
+      const saved = marks.get(trackerKey(dateIso, prayerId));
+      return saved ?? (isExpired(schedule, dateIso, prayerId) ? 'missed' : undefined);
+    },
     loading: marks === null && loadError === null,
     loadError,
     reloadFailed,

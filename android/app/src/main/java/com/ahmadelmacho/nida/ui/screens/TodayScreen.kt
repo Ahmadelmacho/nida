@@ -679,10 +679,11 @@ fun TodayScreen(
         }
 
         val trackerDisabled = state.trackerLoading || state.trackerError != null
+        val trackerSchedule = if (trackerDisabled) null else schedule
         val prayedCount = schedule.prayers
             .filter { it.id != PrayerId.SUNRISE }
             .count { prayer ->
-                val mark = lookupPrayerMark(state.trackerMarks, schedule.dateIso, prayer.id)
+                val mark = lookupPrayerMark(state.trackerMarks, schedule.dateIso, prayer.id, trackerSchedule)
                 mark == PrayerMark.ON_TIME || mark == PrayerMark.LATE
             }
 
@@ -734,7 +735,7 @@ fun TodayScreen(
                         schedule.prayers.forEach { prayer ->
                             val trackable = prayer.id != PrayerId.SUNRISE
                             val mark = if (trackable) {
-                                lookupPrayerMark(state.trackerMarks, schedule.dateIso, prayer.id)
+                                lookupPrayerMark(state.trackerMarks, schedule.dateIso, prayer.id, trackerSchedule)
                             } else {
                                 null
                             }

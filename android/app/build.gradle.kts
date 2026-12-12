@@ -13,8 +13,8 @@ android {
         applicationId = "com.ahmadelmacho.nida"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.2.4"
+        versionCode = 7
+        versionName = "0.2.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val syncUrl = System.getenv("NIDA_SYNC_URL") ?: "https://nida-sync.buhmeed.com"
         buildConfigField("String", "NIDA_SYNC_URL", "\"$syncUrl\"")

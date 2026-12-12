@@ -26,6 +26,7 @@ object NidaNotifications {
     const val ONGOING_NOTIFICATION_ID = 1002
     private const val REMINDER_NOTIFICATION_BASE = 2000
     private const val TEST_NOTIFICATION_ID = 2999
+    private const val PRE_REMINDER_TAG = "pre_reminder"
     private const val REQUEST_OPEN = 10
     private const val REQUEST_STOP = 11
     private const val REQUEST_SNOOZE = 12
@@ -139,7 +140,8 @@ object NidaNotifications {
         title: String,
         body: String,
         prayerId: PrayerId? = null,
-        silent: Boolean = false
+        silent: Boolean = false,
+        preReminder: Boolean = false
     ) {
         val notification = NotificationCompat.Builder(context, CHANNEL_REMINDERS)
             .setSmallIcon(R.drawable.ic_notification)
@@ -155,7 +157,11 @@ object NidaNotifications {
             .setContentIntent(openAppIntent(context))
             .build()
         val id = prayerId?.let { REMINDER_NOTIFICATION_BASE + it.ordinal } ?: TEST_NOTIFICATION_ID
-        post(context, id, notification)
+        post(context, if (preReminder) PRE_REMINDER_TAG else null, id, notification)
+    }
+
+    fun cancelPreReminder(context: Context, prayerId: PrayerId) {
+        NotificationManagerCompat.from(context).cancel(PRE_REMINDER_TAG, REMINDER_NOTIFICATION_BASE + prayerId.ordinal)
     }
 
     fun sendTestNotification(context: Context): Boolean {
@@ -166,12 +172,12 @@ object NidaNotifications {
         return true
     }
 
-    private fun post(context: Context, id: Int, notification: Notification) {
+    private fun post(context: Context, tag: String?, id: Int, notification: Notification) {
         if (!canPost(context)) {
             return
         }
         try {
-            NotificationManagerCompat.from(context).notify(id, notification)
+            NotificationManagerCompat.from(context).notify(tag, id, notification)
         } catch (error: SecurityException) {
             return
         }

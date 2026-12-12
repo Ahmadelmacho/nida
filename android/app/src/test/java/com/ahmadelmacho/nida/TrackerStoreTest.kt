@@ -1,6 +1,9 @@
 package com.ahmadelmacho.nida
 
+import com.ahmadelmacho.nida.core.PrayerEngine
 import com.ahmadelmacho.nida.core.TrackerStore
+import com.ahmadelmacho.nida.model.AppSettings
+import com.ahmadelmacho.nida.model.LocationConfig
 import com.ahmadelmacho.nida.model.PrayerId
 import com.ahmadelmacho.nida.model.PrayerMark
 import com.ahmadelmacho.nida.model.TrackerEntry
@@ -13,6 +16,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
+import java.time.Instant
 import java.time.LocalDate
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -35,20 +39,77 @@ class TrackerStoreTest {
         dir.listFiles().orEmpty().filter { it.name.startsWith("tracker.damaged.") && it.name.endsWith(".json") }
 
     @Test
-    fun aMarkCyclesThroughEveryStatusAndThenClears() {
-        val day = "2026-12-06"
+    fun anOpenPrayerCyclesOnTimeLateAndBackToUnmarked() {
+        val day = "2026-12-08"
         assertTrue(marks(day, day).isEmpty())
-        for (status in listOf(PrayerMark.ON_TIME, PrayerMark.LATE, PrayerMark.MISSED)) {
-            val saved = store.cycleMark(day, PrayerId.FAJR, today)
+        for (status in listOf(PrayerMark.ON_TIME, PrayerMark.LATE)) {
+            val saved = store.cycleMark(day, PrayerId.FAJR, today, expired = false)
             assertEquals(TrackerEntry(day, PrayerId.FAJR, status), saved)
             assertEquals(listOf(Triple(day, PrayerId.FAJR, status)), marks(day, day))
         }
-        assertNull(store.cycleMark(day, PrayerId.FAJR, today))
+        assertNull(store.cycleMark(day, PrayerId.FAJR, today, expired = false))
         assertTrue(marks(day, day).isEmpty())
-        assertEquals(PrayerMark.ON_TIME, store.cycleMark(day, PrayerId.FAJR, today)!!.status)
+        assertEquals(PrayerMark.ON_TIME, store.cycleMark(day, PrayerId.FAJR, today, expired = false)!!.status)
         assertNull(store.setMark(day, PrayerId.FAJR, null, today))
         assertNull(store.setMark(day, PrayerId.FAJR, null, today))
         assertTrue(marks(day, day).isEmpty())
+    }
+
+    @Test
+    fun aPassedPrayerCyclesOnTimeLateMissedAndMissedGoesStraightToOnTime() {
+        val day = "2026-12-06"
+        for (status in listOf(PrayerMark.ON_TIME, PrayerMark.LATE, PrayerMark.MISSED, PrayerMark.ON_TIME)) {
+            assertEquals(status, store.cycleMark(day, PrayerId.FAJR, today, expired = true)!!.status)
+            assertEquals(listOf(Triple(day, PrayerId.FAJR, status)), marks(day, day))
+        }
+        store.setMark(day, PrayerId.ASR, PrayerMark.MISSED, today)
+        assertEquals(PrayerMark.ON_TIME, store.cycleMark(day, PrayerId.ASR, today, expired = false)!!.status)
+    }
+
+    @Test
+    fun anUnmarkedPrayerShowsMissedOnlyAfterItExpiresAndASavedMarkWins() {
+        assertNull(TrackerStore.effectiveMark(null, expired = false))
+        assertEquals(PrayerMark.MISSED, TrackerStore.effectiveMark(null, expired = true))
+        assertEquals(PrayerMark.LATE, TrackerStore.effectiveMark(PrayerMark.LATE, expired = true))
+        assertEquals(PrayerMark.ON_TIME, TrackerStore.effectiveMark(PrayerMark.ON_TIME, expired = false))
+    }
+
+    @Test
+    fun eachPrayerExpiresWhenTheNextObligatoryPrayerStarts() {
+        val settings = AppSettings(location = LocationConfig(timezone = "Asia/Dubai"))
+        val times = PrayerEngine.prayerTimes(today, settings)!!
+        val tomorrowFajr = PrayerEngine.prayerTimes(today.plusDays(1), settings)!!.first()
+        fun expired(prayer: PrayerId, now: Instant) =
+            TrackerStore.isExpired(today.toString(), prayer, PrayerEngine.buildDaySchedule(settings, now)!!)
+
+        for ((prayer, next) in PrayerId.obligatory.zipWithNext()) {
+            val end = times[next.ordinal]
+            assertFalse(expired(prayer, end.minusSeconds(1)))
+            assertTrue(expired(prayer, end))
+        }
+        assertFalse(expired(PrayerId.FAJR, times[PrayerId.SUNRISE.ordinal]))
+        assertFalse(expired(PrayerId.ISHA, times.last()))
+        assertFalse(expired(PrayerId.ISHA, tomorrowFajr.minusSeconds(1)))
+        assertTrue(expired(PrayerId.ISHA, tomorrowFajr))
+        assertTrue(expired(PrayerId.MAGHRIB, tomorrowFajr.minusSeconds(1)))
+        assertTrue(expired(PrayerId.ISHA, tomorrowFajr.plusSeconds(172800)))
+        assertFalse(expired(PrayerId.FAJR, times.first().minusSeconds(86400)))
+        assertFalse(expired(PrayerId.SUNRISE, tomorrowFajr))
+    }
+
+    @Test
+    fun maghribStaysOpenForAnIshaAdjustedPastMidnight() {
+        val london = LocationConfig("London", "United Kingdom", 51.5074, -0.1278, "Europe/London")
+        val settings = AppSettings(location = london)
+        val isha = settings.rules.getValue(PrayerId.ISHA).copy(offsetMinutes = 100)
+        val adjusted = settings.copy(rules = settings.rules + (PrayerId.ISHA to isha))
+        val date = LocalDate.of(2026, 6, 21)
+        val end = PrayerEngine.prayerTimes(date, adjusted)!!.last()
+        val before = PrayerEngine.buildDaySchedule(adjusted, end.minusSeconds(1))!!
+        val after = PrayerEngine.buildDaySchedule(adjusted, end)!!
+        assertEquals("2026-06-22", before.dateIso)
+        assertFalse(TrackerStore.isExpired(date.toString(), PrayerId.MAGHRIB, before))
+        assertTrue(TrackerStore.isExpired(date.toString(), PrayerId.MAGHRIB, after))
     }
 
     @Test
@@ -97,7 +158,7 @@ class TrackerStoreTest {
             store.setMark("2026-12-06", PrayerId.SUNRISE, null, today)
         }
         assertThrows(IllegalArgumentException::class.java) {
-            store.cycleMark("2026-12-06", PrayerId.SUNRISE, today)
+            store.cycleMark("2026-12-06", PrayerId.SUNRISE, today, expired = true)
         }
 
         for (future in listOf("2026-12-09", "2027-01-01", "2030-06-15")) {
@@ -105,7 +166,7 @@ class TrackerStoreTest {
                 store.setMark(future, PrayerId.FAJR, PrayerMark.ON_TIME, today)
             }
             assertTrue(future, error.message!!.contains("future"))
-            assertThrows(IllegalArgumentException::class.java) { store.cycleMark(future, PrayerId.ISHA, today) }
+            assertThrows(IllegalArgumentException::class.java) { store.cycleMark(future, PrayerId.ISHA, today, expired = false) }
         }
         assertThrows(IllegalArgumentException::class.java) {
             store.setMark(LocalDate.now().plusDays(1).toString(), PrayerId.FAJR, PrayerMark.ON_TIME)

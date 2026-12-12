@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { errorMessage, formatDuration } from '../lib/format';
 import { useAudio, useAudioProgress, useSettings, useTheme } from '../lib/hooks';
 import { nida, onNidaEvent } from '../lib/tauri';
@@ -23,7 +23,21 @@ export function FloatingAlertWindow() {
   const [alert, setAlert] = useState<ActiveAlertPayload | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [problem, setProblem] = useState('');
+  const card = useRef<HTMLElement>(null);
   useTheme(settings?.theme);
+
+  useLayoutEffect(() => {
+    const element = card.current;
+    if (!alert || !element || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      const height = Math.ceil(element.getBoundingClientRect().height);
+      if (height > 0) {
+        nida.resizeAlertWindow(height).catch(() => undefined);
+      }
+    });
+    observer.observe(element, { box: 'border-box' });
+    return () => observer.disconnect();
+  }, [alert]);
 
   const load = useCallback(() => {
     nida
@@ -75,7 +89,7 @@ export function FloatingAlertWindow() {
   const voiceName = audio.voiceName ?? alert.voiceName;
 
   return (
-    <main className="alert-card" aria-label={`${KIND_LABELS[alert.kind]}: ${alert.prayerName}`}>
+    <main ref={card} className="alert-card" aria-label={`${KIND_LABELS[alert.kind]}: ${alert.prayerName}`}>
       <div className="alert-head">
         <h1 className="alert-name">
           {alert.prayerName}

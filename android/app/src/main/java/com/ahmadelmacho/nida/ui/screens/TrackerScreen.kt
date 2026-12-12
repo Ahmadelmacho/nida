@@ -99,6 +99,7 @@ fun TrackerScreen(
     }
 
     val blocked = state.trackerLoading || state.trackerError != null
+    val trackerSchedule = if (blocked) null else state.schedule
 
     var onTimeCount = 0
     var lateCount = 0
@@ -106,7 +107,7 @@ fun TrackerScreen(
     weekDays.forEach { day ->
         val iso = day.toString()
         PrayerId.obligatory.forEach { prayer ->
-            when (lookupPrayerMark(state.trackerMarks, iso, prayer)) {
+            when (lookupPrayerMark(state.trackerMarks, iso, prayer, trackerSchedule)) {
                 PrayerMark.ON_TIME -> onTimeCount++
                 PrayerMark.LATE -> lateCount++
                 PrayerMark.MISSED -> missedCount++
@@ -216,7 +217,7 @@ fun TrackerScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             PrayerId.obligatory.forEach { prayer ->
-                val mark = lookupPrayerMark(state.trackerMarks, todayIso, prayer)
+                val mark = lookupPrayerMark(state.trackerMarks, todayIso, prayer, trackerSchedule)
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -344,7 +345,7 @@ fun TrackerScreen(
                         val iso = day.toString()
                         val isToday = day == todayDate
                         val isFuture = day.isAfter(todayDate)
-                        val mark = lookupPrayerMark(state.trackerMarks, iso, prayer)
+                        val mark = lookupPrayerMark(state.trackerMarks, iso, prayer, trackerSchedule)
                         Box(
                             modifier = Modifier
                                 .weight(1f)

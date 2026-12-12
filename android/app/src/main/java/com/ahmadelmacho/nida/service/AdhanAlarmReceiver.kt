@@ -47,9 +47,11 @@ class AdhanAlarmReceiver : BroadcastReceiver() {
         val title = if (settings.showArabicNames) "${prayer.displayName}  ${prayer.arabicName}" else prayer.displayName
         val body = alertMessage(prayer, event.kind, rule.preReminderMinutes)
         if (event.kind != AlarmKind.ADHAN) {
-            NidaNotifications.showReminderNotification(context, title, body, prayer)
+            val preReminder = event.kind == AlarmKind.PRE_REMINDER
+            NidaNotifications.showReminderNotification(context, title, body, prayer, preReminder = preReminder)
             return
         }
+        NidaNotifications.cancelPreReminder(context, prayer)
         when (rule.action) {
             PrayerAlertAction.OFF -> Unit
             PrayerAlertAction.TOAST_ONLY ->

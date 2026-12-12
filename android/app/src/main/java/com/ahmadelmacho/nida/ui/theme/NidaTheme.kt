@@ -20,6 +20,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.ahmadelmacho.nida.core.TrackerStore
+import com.ahmadelmacho.nida.model.DaySchedule
 import com.ahmadelmacho.nida.model.PrayerId
 import com.ahmadelmacho.nida.model.PrayerMark
 import com.ahmadelmacho.nida.model.ThemeMode
@@ -309,11 +311,13 @@ fun formatSizeKb(sizeKb: Int): String {
 fun lookupPrayerMark(
     marks: Map<String, PrayerMark>,
     dateIso: String,
-    prayerId: PrayerId
+    prayerId: PrayerId,
+    schedule: DaySchedule?
 ): PrayerMark? {
     val lower = prayerId.name.lowercase()
-    return marks["$dateIso:$lower"]
+    val saved = marks["$dateIso:$lower"]
         ?: marks["$dateIso:${prayerId.name}"]
         ?: marks["$dateIso|$lower"]
         ?: marks["$dateIso|${prayerId.name}"]
+    return TrackerStore.effectiveMark(saved, TrackerStore.isExpired(dateIso, prayerId, schedule))
 }

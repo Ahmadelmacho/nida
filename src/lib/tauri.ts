@@ -57,6 +57,7 @@ export const nida = {
   toggleMutePrayer: (prayerId: PrayerId) => call<DaySchedule>('toggle_mute_prayer', { prayerId }),
   snoozeAlert: (minutes: number) => call<void>('snooze_alert', { minutes }),
   dismissAlert: () => call<void>('dismiss_alert'),
+  resizeAlertWindow: (height: number) => call<void>('resize_alert_window', { height }),
   getActiveAlert: () => call<ActiveAlertPayload | null>('get_active_alert'),
   openMainWindow: () => call<void>('open_main_window'),
   hideTrayWindow: () => call<void>('hide_tray_window'),

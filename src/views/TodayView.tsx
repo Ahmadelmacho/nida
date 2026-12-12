@@ -4,7 +4,7 @@ import { QiblaModal } from '../components/QiblaModal';
 import { SnoozeBanner } from '../components/SnoozeBanner';
 import { SolarArc } from '../components/SolarArc';
 import { METHOD_LABELS, formatClock, formatShortCountdown } from '../lib/format';
-import { trackerKey, useLiveSchedule, useSnoozes, useTracker } from '../lib/hooks';
+import { useLiveSchedule, useSnoozes, useTracker } from '../lib/hooks';
 import type {
   AppSettings,
   AudioPlaybackState,
@@ -20,7 +20,6 @@ interface TodayViewProps {
   settings: AppSettings;
   schedule: DaySchedule;
   receivedAt: number;
-  refresh: () => void;
   audio: AudioPlaybackState;
   voices: VoiceCatalogItem[] | null;
   onToggleMute: (prayerId: PrayerId) => void;
@@ -149,16 +148,15 @@ export function TodayView({
   settings,
   schedule,
   receivedAt,
-  refresh,
   audio,
   voices,
   onToggleMute,
   onTestAdhan,
   onStopAudio
 }: TodayViewProps) {
-  const { secondsToNext, nowMinutes } = useLiveSchedule(schedule, receivedAt, refresh);
+  const { secondsToNext, nowMinutes } = useLiveSchedule(schedule, receivedAt);
   const { snoozes, cancelSnooze } = useSnoozes();
-  const tracker = useTracker(schedule.dateIso, schedule.dateIso);
+  const tracker = useTracker(schedule.dateIso, schedule.dateIso, schedule);
   const trackerDisabled = tracker.loading || Boolean(tracker.loadError);
   const [qiblaOpen, setQiblaOpen] = useState(false);
   const next = schedule.nextPrayer;
@@ -182,7 +180,7 @@ export function TodayView({
   const progressPct = progress ? Math.round(progress.ratio * 100) : 0;
   const obligatoryPrayers = schedule.prayers.filter((prayer) => prayer.id !== 'sunrise');
   const prayedCount = obligatoryPrayers.reduce((count, prayer) => {
-    const mark = tracker.marks.get(trackerKey(schedule.dateIso, prayer.id));
+    const mark = tracker.markFor(schedule.dateIso, prayer.id);
     return count + (mark === 'on_time' || mark === 'late' ? 1 : 0);
   }, 0);
 
@@ -307,7 +305,7 @@ export function TodayView({
           <ul className="timetable-list" aria-label="Today's prayer times">
             {schedule.prayers.map((prayer) => {
               const trackable = prayer.id !== 'sunrise';
-              const mark = trackable ? tracker.marks.get(trackerKey(schedule.dateIso, prayer.id)) : undefined;
+              const mark = trackable ? tracker.markFor(schedule.dateIso, prayer.id) : undefined;
               const state = rowState(prayer);
               return (
                 <li

@@ -1,6 +1,7 @@
 package com.ahmadelmacho.nida.core
 
 import android.content.Context
+import com.ahmadelmacho.nida.model.DaySchedule
 import com.ahmadelmacho.nida.model.PrayerId
 import com.ahmadelmacho.nida.model.PrayerMark
 import com.ahmadelmacho.nida.model.TrackerEntry
@@ -67,11 +68,11 @@ class TrackerStore(private val dir: File) {
         }
     }
 
-    fun cycleMark(dateIso: String, prayerId: PrayerId, today: LocalDate = LocalDate.now()): TrackerEntry? {
+    fun cycleMark(dateIso: String, prayerId: PrayerId, today: LocalDate, expired: Boolean): TrackerEntry? {
         checkDate(dateIso)
         return synchronized(lock) {
             val current = load().firstOrNull { it.dateIso == dateIso && it.prayerId == prayerId }?.status
-            setMark(dateIso, prayerId, nextMark(current), today)
+            setMark(dateIso, prayerId, nextMark(current, expired), today)
         }
     }
 
@@ -100,11 +101,27 @@ class TrackerStore(private val dir: File) {
     companion object {
         private val lock = Any()
 
-        fun nextMark(current: PrayerMark?): PrayerMark? = when (current) {
-            null -> PrayerMark.ON_TIME
+        fun nextMark(current: PrayerMark?, expired: Boolean): PrayerMark? = when (current) {
+            null, PrayerMark.MISSED -> PrayerMark.ON_TIME
             PrayerMark.ON_TIME -> PrayerMark.LATE
-            PrayerMark.LATE -> PrayerMark.MISSED
-            PrayerMark.MISSED -> null
+            PrayerMark.LATE -> if (expired) PrayerMark.MISSED else null
+        }
+
+        fun effectiveMark(saved: PrayerMark?, expired: Boolean): PrayerMark? =
+            saved ?: if (expired) PrayerMark.MISSED else null
+
+        fun isExpired(dateIso: String, prayerId: PrayerId, schedule: DaySchedule?): Boolean {
+            if (schedule == null || prayerId == PrayerId.SUNRISE || dateIso > schedule.dateIso) return false
+            if (dateIso == schedule.dateIso) {
+                val next = PrayerId.obligatory.getOrNull(PrayerId.obligatory.indexOf(prayerId) + 1) ?: return false
+                return schedule.prayers.any { it.id == next && it.isPast }
+            }
+            if (prayerId != PrayerId.ISHA && prayerId != PrayerId.MAGHRIB) return true
+            if (dateIso != LocalDate.parse(schedule.dateIso).minusDays(1).toString()) return true
+            return when (prayerId) {
+                PrayerId.ISHA -> schedule.prayers.any { it.id == PrayerId.FAJR && it.isPast }
+                else -> schedule.nextPrayer?.id != PrayerId.ISHA || schedule.prayers.any { it.isNext }
+            }
         }
 
         private fun sorted(entries: List<TrackerEntry>): List<TrackerEntry> =

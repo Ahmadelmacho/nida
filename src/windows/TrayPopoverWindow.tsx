@@ -3,7 +3,7 @@ import { ContextMenu, shouldBypassContextMenu } from '../components/ContextMenu'
 import type { ContextMenuEntry } from '../components/ContextMenu';
 import { OdometerClock } from '../components/OdometerClock';
 import { SnoozeBanner } from '../components/SnoozeBanner';
-import { trackerKey, useAudio, useLiveSchedule, useSchedule, useSettings, useSnoozes, useTheme, useTracker } from '../lib/hooks';
+import { useAudio, useLiveSchedule, useSchedule, useSettings, useSnoozes, useTheme, useTracker } from '../lib/hooks';
 import { useZoom } from '../lib/shortcuts';
 import { isTauri, nida, openExternalUrl } from '../lib/tauri';
 import type { DaySchedule, PrayerEntry, PrayerMark } from '../types/nida';
@@ -31,7 +31,7 @@ function TrayPrayerList({
   scheduleStale: boolean;
   onRetrySchedule: () => void;
 }) {
-  const tracker = useTracker(schedule.dateIso, schedule.dateIso);
+  const tracker = useTracker(schedule.dateIso, schedule.dateIso, schedule);
   const trackerDisabled = scheduleStale || tracker.loading || Boolean(tracker.loadError);
 
   useEffect(() => {
@@ -45,7 +45,7 @@ function TrayPrayerList({
         {schedule.prayers
           .filter((prayer) => prayer.id !== 'sunrise')
           .map((prayer) => {
-            const mark = tracker.marks.get(trackerKey(schedule.dateIso, prayer.id));
+            const mark = tracker.markFor(schedule.dateIso, prayer.id);
             return (
               <li
                 key={prayer.id}
@@ -100,11 +100,11 @@ const hideTray = (): void => {
 };
 
 export function TrayPopoverWindow() {
-  const { schedule, receivedAt, error, refresh } = useSchedule();
+  const { schedule, receivedAt, error, refresh, toggleMute } = useSchedule();
   const { settings, update } = useSettings();
   const { audio, testAdhan, stop } = useAudio();
   const { snoozes, cancelSnooze } = useSnoozes();
-  const { secondsToNext } = useLiveSchedule(schedule, receivedAt, refresh);
+  const { secondsToNext } = useLiveSchedule(schedule, receivedAt);
   const mode = useTheme(settings?.theme);
   const { zoom, resetZoom } = useZoom('tray');
   const [menu, setMenu] = useState({ open: false, x: 0, y: 0 });
@@ -253,9 +253,18 @@ export function TrayPopoverWindow() {
       />
 
       <div className="tray-actions">
-        {audio.isPlaying && (
+        {audio.isPlaying ? (
           <button type="button" className="btn btn-primary" onClick={stop}>
             Stop adhan
+          </button>
+        ) : next && (
+          <button
+            type="button"
+            className={`btn ${next.isMuted ? 'btn-accent-soft' : ''}`}
+            disabled={scheduleRefreshing || Boolean(error)}
+            onClick={() => toggleMute(next.id)}
+          >
+            {next.isMuted ? 'Unmute' : 'Mute'} {next.name}
           </button>
         )}
         <button type="button" className="btn" onClick={openMain}>

@@ -409,9 +409,10 @@ class NidaViewModel(application: Application) : AndroidViewModel(application), N
 
     override fun cyclePrayerMark(dateIso: String, prayerId: PrayerId) {
         val today = PrayerEngine.today(state.value.settings)
+        val expired = TrackerStore.isExpired(dateIso, prayerId, state.value.schedule)
         viewModelScope.launch {
             trackerMutex.withLock {
-                withContext(Dispatchers.IO) { runCatching { trackerStore.cycleMark(dateIso, prayerId, today) } }
+                withContext(Dispatchers.IO) { runCatching { trackerStore.cycleMark(dateIso, prayerId, today, expired) } }
                     .onSuccess { saved ->
                         val key = trackerKey(dateIso, prayerId)
                         state.update { current ->

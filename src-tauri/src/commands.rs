@@ -375,6 +375,14 @@ pub fn get_upcoming_occasions(
 }
 
 #[tauri::command]
+pub fn resize_alert_window(window: tauri::WebviewWindow, height: u32) -> tauri::Result<()> {
+    if window.label() == "alert" && height > 0 {
+        tray::resize_alert_window(&window, height)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn get_active_alert(state: State<AppState>) -> Option<ActiveAlertPayload> {
     lock(&state.active_alert)
         .as_ref()

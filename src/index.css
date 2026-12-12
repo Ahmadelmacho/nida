@@ -2487,14 +2487,16 @@ textarea {
   font-size: var(--text-sm);
 }
 
+#root:has(> .alert-card) {
+  overflow-y: auto;
+}
+
 .alert-card {
   position: relative;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  height: 100%;
   padding: 16px 18px 14px 20px;
-  overflow-y: auto;
   border: 1px solid var(--line-strong);
   border-left: 3px solid var(--accent);
   background: var(--surface-card);

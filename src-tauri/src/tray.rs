@@ -3,7 +3,7 @@ use crate::{AppState, commands, scheduler};
 use std::sync::atomic::{AtomicI64, Ordering};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{
     AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Webview, WebviewWindow, Wry,
 };
@@ -14,6 +14,10 @@ pub const UPDATE_STATUS_EVENT: &str = "nida://update-status";
 const REPO_URL: &str = "https://github.com/Ahmadelmacho/nida";
 const TRAY_ICON: &[u8] = include_bytes!("../icons/tray.png");
 const POPOVER_REOPEN_GUARD_MS: i64 = 300;
+#[cfg(windows)]
+const POPOVER_CLICK: MouseButtonState = MouseButtonState::Down;
+#[cfg(not(windows))]
+const POPOVER_CLICK: MouseButtonState = MouseButtonState::Up;
 const EDGE_MARGIN: f64 = 12.0;
 const POPOVER_WIDTH: f64 = 300.0;
 const POPOVER_HEIGHT: f64 = 330.0;
@@ -77,19 +81,25 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .tooltip("Nida")
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
-                toggle_popover(tray.app_handle());
-            }
-        })
+        .on_tray_icon_event(handle_tray_icon_event)
         .build(app)?;
     app.manage(TrayMenu { status });
     Ok(())
+}
+
+pub fn handle_tray_icon_event(tray: &TrayIcon<Wry>, event: TrayIconEvent) {
+    match event {
+        TrayIconEvent::DoubleClick {
+            button: MouseButton::Left,
+            ..
+        } => commands::open_main_window(tray.app_handle().clone()),
+        TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state,
+            ..
+        } if button_state == POPOVER_CLICK => toggle_popover(tray.app_handle()),
+        _ => {}
+    }
 }
 
 pub fn handle_menu_event(app: &AppHandle, event: MenuEvent) {
@@ -212,6 +222,21 @@ pub fn position_bottom_right(window: &WebviewWindow) {
         (EDGE_MARGIN * monitor.scale_factor()) as i32,
     );
     let _ = window.set_position(PhysicalPosition::new(x, y));
+}
+
+pub fn resize_alert_window(window: &WebviewWindow, height: u32) -> tauri::Result<()> {
+    let Some(monitor) = window.app_handle().primary_monitor()? else {
+        return Ok(());
+    };
+    let scale = monitor.scale_factor();
+    let margin = (EDGE_MARGIN * scale) as i32;
+    let area = monitor.work_area();
+    let mut size = window.inner_size()?;
+    let available = area.size.height.saturating_sub(2 * margin as u32).max(1);
+    size.height = ((height as f64 * scale).ceil() as u32).min(available);
+    window.set_size(size)?;
+    position_bottom_right(window);
+    Ok(())
 }
 
 pub fn popover_size(zoom: f64, available: (f64, f64)) -> (f64, f64) {

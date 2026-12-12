@@ -9,7 +9,7 @@ import { monthToCsv } from '../lib/csv';
 import { createDefaultSettings, emit, resetFallback } from '../lib/fallback';
 import { buildDaySchedule, buildMonthSchedule, buildUpcomingOccasions } from '../lib/fallbackSchedule';
 import { formatClock, formatCountdown } from '../lib/format';
-import { useSnoozes, useTracker } from '../lib/hooks';
+import { useSchedule, useSnoozes, useTracker } from '../lib/hooks';
 import { useTabShortcuts, useZoom } from '../lib/shortcuts';
 import type { TabId } from '../lib/tabs';
 import { nida, onUpdateStatus } from '../lib/tauri';
@@ -65,7 +65,7 @@ const loadedTodayPrayers = async (): Promise<HTMLElement> => {
 
 const updateStatus = (latestVersion: string | null): UpdateStatus => ({
   available: latestVersion !== null,
-  currentVersion: '0.2.4',
+  currentVersion: '0.2.5',
   latestVersion,
   notes: null
 });
@@ -222,6 +222,7 @@ describe('fallback prayer calculation', () => {
 
 describe('MainWindow', () => {
   it('renders the Today view with the hero, the timetable and the solar arc', async () => {
+    freezeClockAtDubaiMorning();
     const { container } = render(<App />);
     const hero = await screen.findByRole('region', { name: 'Next prayer' });
     expect(within(hero).getByRole('timer')).toBeInTheDocument();
@@ -397,7 +398,7 @@ describe('MainWindow', () => {
 
     await openSettingsSection('Updates & About');
     fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
-    expect(await screen.findByText('Nida 0.2.4 is up to date.')).toBeInTheDocument();
+    expect(await screen.findByText('Nida 0.2.5 is up to date.')).toBeInTheDocument();
   });
 
   it('checks for updates in-place from the right-click menu without changing tabs', async () => {
@@ -409,7 +410,7 @@ describe('MainWindow', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Check for updates' }));
 
     const toast = await screen.findByRole('complementary', { name: 'Update status' });
-    expect(toast).toHaveTextContent('Nida 0.2.4 is up to date.');
+    expect(toast).toHaveTextContent('Nida 0.2.5 is up to date.');
     expect(screen.getByRole('heading', { name: 'Prayer Tracker' })).toBeInTheDocument();
 
     fireEvent.click(within(toast).getByRole('button', { name: 'Dismiss update notification' }));
@@ -419,7 +420,7 @@ describe('MainWindow', () => {
     const stop = onUpdateStatus((status) => seen.push(status));
     act(() => emit('update-status', updateStatus('0.3.0')));
     const availableToast = await screen.findByRole('complementary', { name: 'Update status' });
-    expect(availableToast).toHaveTextContent('Version 0.3.0 is available. You have 0.2.4.');
+    expect(availableToast).toHaveTextContent('Version 0.3.0 is available. You have 0.2.5.');
     expect(screen.getByRole('button', { name: 'Update to Nida 0.3.0' })).toBeInTheDocument();
 
     fireEvent.click(within(availableToast).getByRole('button', { name: 'Details' }));
@@ -436,7 +437,7 @@ describe('MainWindow', () => {
 
     act(() => emit('update-status', updateStatus('0.4.0')));
     const freshToast = await screen.findByRole('complementary', { name: 'Update status' });
-    expect(freshToast).toHaveTextContent('Version 0.4.0 is available. You have 0.2.4.');
+    expect(freshToast).toHaveTextContent('Version 0.4.0 is available. You have 0.2.5.');
     expect(within(freshToast).getByRole('button', { name: 'Install' })).toBeInTheDocument();
 
     stop();
@@ -743,16 +744,82 @@ describe('MainWindow', () => {
 });
 
 describe('TrackerView', () => {
-  it('cycles a prayer through on time, late, missed and back to unmarked', async () => {
-    const { unmount } = render(<TrackerView todayIso="2026-12-02" />);
+  const at = (time: string) => buildDaySchedule(createDefaultSettings(), new Set(), new Date(`2026-12-02T${time}Z`));
+
+  it('updates an open tracker at Dhuhr without waiting for a minute refresh', async () => {
+    const dhuhr = at('06:00').nextPrayer!;
+    vi.useFakeTimers();
+    vi.setSystemTime(dhuhr.timestampMs - 1000);
+    const { result } = renderHook(() => {
+      const { schedule } = useSchedule();
+      return useTracker('2026-12-02', '2026-12-02', schedule);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(999);
+    });
+    expect(result.current.loading).toBe(false);
+    expect(result.current.markFor('2026-12-02', 'fajr')).toBeUndefined();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(result.current.markFor('2026-12-02', 'fajr')).toBe('missed');
+  });
+
+  it('uses the next obligatory prayer as the deadline, including across midnight', async () => {
+    const { rerender } = render(<TrackerView todayIso="2026-12-02" schedule={at('00:00')} />);
+    const today = await loadedTodayPrayers();
+    expect(screen.getByRole('button', { name: /^Isha, Tuesday,? 1 December, not marked$/ })).toBeEnabled();
+    expect(screen.getByRole('status')).toHaveTextContent('9 missed');
+
+    rerender(<TrackerView todayIso="2026-12-02" schedule={at('06:00')} />);
+    expect(screen.getByRole('button', { name: /^Isha, Tuesday,? 1 December, missed$/ })).toBeEnabled();
+    expect(within(today).getByRole('button', { name: 'Fajr today, not marked' })).toBeEnabled();
+
+    rerender(<TrackerView todayIso="2026-12-02" schedule={at('09:00')} />);
+    expect(screen.getByRole('status')).toHaveTextContent('11 missed');
+    expect(within(today).getByRole('button', { name: 'Dhuhr today, not marked' })).toBeEnabled();
+    expect((await nida.getTrackerRange('2026-11-30', '2026-12-02')).entries).toEqual([]);
+    fireEvent.click(within(today).getByRole('button', { name: 'Fajr today, missed' }));
+    expect(screen.getByRole('status')).toHaveTextContent('1 on time · 0 late · 10 missed');
+    await waitFor(async () =>
+      expect((await nida.getTrackerRange('2026-12-02', '2026-12-02')).entries).toEqual([
+        { dateIso: '2026-12-02', prayerId: 'fajr', status: 'on_time' }
+      ])
+    );
+  });
+
+  it('keeps Maghrib open when an adjusted Isha falls after midnight', async () => {
+    const beforeFajr = at('00:00');
+    const afterMidnight = {
+      ...beforeFajr,
+      nextPrayer: { ...beforeFajr.prayers.find((prayer) => prayer.id === 'isha')!, isNext: true },
+      prayers: beforeFajr.prayers.map((prayer) => ({ ...prayer, isNext: false }))
+    };
+    const { rerender } = render(<TrackerView todayIso="2026-12-02" schedule={afterMidnight} />);
+    await loadedTodayPrayers();
+    expect(screen.getByRole('button', { name: /^Maghrib, Tuesday,? 1 December, not marked$/ })).toBeEnabled();
+    rerender(<TrackerView todayIso="2026-12-02" schedule={beforeFajr} />);
+    expect(screen.getByRole('button', { name: /^Maghrib, Tuesday,? 1 December, missed$/ })).toBeEnabled();
+  });
+
+  it('ticks a saved missed prayer immediately', async () => {
+    await nida.setPrayerMark('2026-12-02', 'fajr', 'missed');
+    render(<TrackerView todayIso="2026-12-02" schedule={at('09:00')} />);
+    const today = await loadedTodayPrayers();
+    fireEvent.click(within(today).getByRole('button', { name: 'Fajr today, missed' }));
+    expect(within(today).getByRole('button', { name: 'Fajr today, on time' })).toBeEnabled();
+  });
+
+  it('lets an unexpired prayer return to unmarked', async () => {
+    const { unmount } = render(<TrackerView todayIso="2026-12-02" schedule={at('06:00')} />);
     const today = await loadedTodayPrayers();
     const summary = screen.getByRole('status');
     expect(within(today).getAllByRole('button')).toHaveLength(5);
-    expect(summary).toHaveTextContent('0 on time · 0 late · 0 missed');
+    expect(summary).toHaveTextContent('0 on time · 0 late · 10 missed');
 
     fireEvent.click(within(today).getByRole('button', { name: 'Fajr today, not marked' }));
     expect(await within(today).findByRole('button', { name: 'Fajr today, on time' })).toBeInTheDocument();
-    expect(summary).toHaveTextContent('1 on time · 0 late · 0 missed');
+    expect(summary).toHaveTextContent('1 on time · 0 late · 10 missed');
     const cell = screen.getByRole('button', { name: /^Fajr, Wednesday,? 2 December, on time$/ });
     expect(cell.querySelector('.pcheck')?.getAttribute('data-status')).toBe('on_time');
     await waitFor(async () =>
@@ -762,10 +829,10 @@ describe('TrackerView', () => {
     );
 
     unmount();
-    render(<TrackerView todayIso="2026-12-02" />);
+    render(<TrackerView todayIso="2026-12-02" schedule={at('06:00')} />);
     const reopened = screen.getByRole('region', { name: "Today's prayers" });
     let current = 'on time';
-    for (const next of ['late', 'missed', 'not marked', 'on time']) {
+    for (const next of ['late', 'not marked', 'on time']) {
       fireEvent.click(await within(reopened).findByRole('button', { name: `Fajr today, ${current}` }));
       expect(await within(reopened).findByRole('button', { name: `Fajr today, ${next}` })).toBeInTheDocument();
       current = next;
@@ -778,7 +845,7 @@ describe('TrackerView', () => {
   });
 
   it('marks any day of the week from the table, but no day after today', async () => {
-    render(<TrackerView todayIso="2026-12-02" />);
+    render(<TrackerView todayIso="2026-12-02" schedule={at('06:00')} />);
     const table = screen.getByRole('table');
     expect(within(table).getAllByRole('columnheader')).toHaveLength(8);
     expect(within(table).getAllByRole('button')).toHaveLength(35);
@@ -788,11 +855,11 @@ describe('TrackerView', () => {
     expect(screen.getByRole('button', { name: 'This week' })).toBeDisabled();
     await loadedTodayPrayers();
 
-    const monday = screen.getByRole('button', { name: /^Asr, Monday,? 30 November, not marked$/ });
+    const monday = screen.getByRole('button', { name: /^Asr, Monday,? 30 November, missed$/ });
     fireEvent.click(monday);
     fireEvent.click(monday);
     expect(await screen.findByRole('button', { name: /^Asr, Monday,? 30 November, late$/ })).toBeInTheDocument();
-    expect(screen.getByRole('status')).toHaveTextContent('0 on time · 1 late · 0 missed');
+    expect(screen.getByRole('status')).toHaveTextContent('0 on time · 1 late · 9 missed');
 
     await act(async () => {
       await nida.setPrayerMark('2026-12-01', 'isha', 'missed');
@@ -800,8 +867,8 @@ describe('TrackerView', () => {
     expect(await screen.findByRole('button', { name: /^Isha, Tuesday,? 1 December, missed$/ })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Previous' }));
-    expect(await screen.findByRole('button', { name: /^Asr, Monday,? 23 November, not marked$/ })).toBeEnabled();
-    expect(screen.getByRole('status')).toHaveTextContent('0 on time · 0 late · 0 missed');
+    expect(await screen.findByRole('button', { name: /^Asr, Monday,? 23 November, missed$/ })).toBeEnabled();
+    expect(screen.getByRole('status')).toHaveTextContent('0 on time · 0 late · 35 missed');
     expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'This week' }));
     expect(await screen.findByRole('button', { name: /^Asr, Monday,? 30 November, late$/ })).toBeInTheDocument();
@@ -811,7 +878,7 @@ describe('TrackerView', () => {
   });
 
   it('puts a mark back when the save fails', async () => {
-    render(<TrackerView todayIso="2026-12-02" />);
+    render(<TrackerView todayIso="2026-12-02" schedule={at('06:00')} />);
     const today = await loadedTodayPrayers();
     vi.spyOn(nida, 'setPrayerMark').mockRejectedValueOnce('The tracker file is locked.');
     fireEvent.click(within(today).getByRole('button', { name: 'Dhuhr today, not marked' }));
@@ -834,7 +901,7 @@ describe('TrackerView', () => {
       })
     );
     const saveMark = vi.spyOn(nida, 'setPrayerMark');
-    const { result } = renderHook(() => useTracker('2026-11-30', '2026-12-06'));
+    const { result } = renderHook(() => useTracker('2026-11-30', '2026-12-06', at('06:00')));
     expect(result.current).toMatchObject({ loading: true, loadError: null, failed: false });
 
     await act(async () => {
@@ -842,25 +909,25 @@ describe('TrackerView', () => {
       await result.current.setMark('2026-12-02', 'fajr', 'missed');
     });
     expect(saveMark).not.toHaveBeenCalled();
-    expect(result.current.marks.size).toBe(0);
+    expect(result.current.markFor('2026-12-02', 'fajr')).toBeUndefined();
     expect(result.current.loading).toBe(true);
 
     await act(async () => {
       finishLoad(saved);
     });
     expect(result.current.loading).toBe(false);
-    expect(result.current.marks.get('2026-12-02|fajr')).toBe('late');
+    expect(result.current.markFor('2026-12-02', 'fajr')).toBe('late');
 
     await act(async () => {
       await result.current.cycleMark('2026-12-02', 'fajr');
     });
-    expect(saveMark).toHaveBeenCalledWith('2026-12-02', 'fajr', 'missed');
+    expect(saveMark).toHaveBeenCalledWith('2026-12-02', 'fajr', null);
   });
 
   it('blocks the circles and offers a retry when the saved marks do not load', async () => {
     vi.spyOn(nida, 'getTrackerRange').mockRejectedValueOnce('The tracker file is locked.');
     const saveMark = vi.spyOn(nida, 'setPrayerMark');
-    render(<TrackerView todayIso="2026-12-02" />);
+    render(<TrackerView todayIso="2026-12-02" schedule={at('06:00')} />);
     const today = screen.getByRole('region', { name: "Today's prayers" });
     within(today).getAllByRole('button').forEach((button) => expect(button).toBeDisabled());
 
@@ -1048,7 +1115,8 @@ describe('keyboard shortcuts', () => {
 });
 
 describe('TrayPopoverWindow', () => {
-  it('renders the next prayer, five prayers and the quick actions', async () => {
+  it('mutes and restores the next prayer from the tray without changing its mark', async () => {
+    freezeClockAtDubaiMorning();
     window.location.hash = '#/tray';
     render(<App />);
     const list = await screen.findByRole('list', { name: "Today's prayers" });
@@ -1058,7 +1126,13 @@ describe('TrayPopoverWindow', () => {
     expect(screen.getByRole('timer')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Open Nida' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Stop adhan' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /mute next/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Mute Dhuhr' }));
+    const unmute = await screen.findByRole('button', { name: 'Unmute Dhuhr' });
+    expect((await nida.getTodaySchedule()).nextPrayer?.isMuted).toBe(true);
+    expect(within(list).getByRole('button', { name: /^Mark Dhuhr at .+, muted$/ })).toBeEnabled();
+    fireEvent.click(unmute);
+    expect(await screen.findByRole('button', { name: 'Mute Dhuhr' })).toBeEnabled();
+    expect((await nida.getTodaySchedule()).nextPrayer?.isMuted).toBe(false);
   });
 
   it('offers Stop adhan while audio plays', async () => {
@@ -1070,6 +1144,7 @@ describe('TrayPopoverWindow', () => {
   });
 
   it('tracks prayers directly from the tray popover and syncs external marks', async () => {
+    freezeClockAtDubaiMorning();
     window.location.hash = '#/tray';
     render(<App />);
     const list = await screen.findByRole('list', { name: "Today's prayers" });
@@ -1128,7 +1203,7 @@ describe('TrayPopoverWindow', () => {
       window.dispatchEvent(new Event('focus'));
     });
 
-    const fajrButton = within(list).getByRole('button', { name: /^Mark Fajr at / });
+    const fajrButton = within(list).getByRole('button', { name: /^Fajr at .+, marked missed/ });
     expect(fajrButton).toBeDisabled();
     fireEvent.click(fajrButton);
     expect(setMarkSpy).not.toHaveBeenCalled();

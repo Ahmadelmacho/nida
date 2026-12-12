@@ -357,7 +357,7 @@ export function MainWindow() {
       );
     }
     if (tab === 'tracker') {
-      return <TrackerView todayIso={todayIso} />;
+      return <TrackerView todayIso={todayIso} schedule={schedule} />;
     }
     if (tab === 'calendar') {
       return (
@@ -408,7 +408,6 @@ export function MainWindow() {
         settings={settings}
         schedule={schedule}
         receivedAt={receivedAt}
-        refresh={refresh}
         audio={audio}
         voices={voicesState.voices}
         onToggleMute={toggleMute}

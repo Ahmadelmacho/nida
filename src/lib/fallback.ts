@@ -564,8 +564,8 @@ function deleteSyncAccount(): SyncStatePayload {
 
 const UP_TO_DATE: UpdateStatus = {
   available: false,
-  currentVersion: '0.2.4',
-  latestVersion: '0.2.4',
+  currentVersion: '0.2.5',
+  latestVersion: '0.2.5',
   notes: null,
   releaseUrl: 'https://github.com/Ahmadelmacho/nida/releases/latest',
   downloadUrl: null,
@@ -596,6 +596,7 @@ const handlers: Record<string, (args: CommandArgs) => unknown> = {
   toggle_mute_prayer: (args) => toggleMute(text(args, 'prayerId') as PrayerId),
   snooze_alert: (args) => snoozeAlert(Number(args?.minutes)),
   dismiss_alert: () => dismissAlert(),
+  resize_alert_window: () => undefined,
   get_active_alert: () => activeAlert(),
   open_main_window: () => undefined,
   hide_tray_window: () => undefined,

@@ -70,7 +70,10 @@ class TrackerWidgetProvider : AppWidgetProvider() {
         } ?: return
         val settings = SettingsStore(context).loadSettings()
         val today = PrayerEngine.today(settings)
-        val saved = runCatching { TrackerStore(context).cycleMark(today.toString(), prayer, today) }
+        val saved = runCatching {
+            val expired = TrackerStore.isExpired(today.toString(), prayer, PrayerEngine.buildDaySchedule(settings))
+            TrackerStore(context).cycleMark(today.toString(), prayer, today, expired)
+        }
         NidaWidgetUpdater.updateAll(context)
         if (saved.isSuccess) {
             val pending = goAsync()
@@ -132,7 +135,7 @@ object NidaWidgetUpdater {
             return
         }
         val settings = SettingsStore(app).loadSettings()
-        val window = if (settings.onboarded) {
+        val window = if (settings.onboarded && (next.isNotEmpty() || daily.isNotEmpty())) {
             OngoingPrayerWindow.compute(settings, System.currentTimeMillis())
         } else {
             null
@@ -228,13 +231,17 @@ object NidaWidgetUpdater {
         RemoteViews(context.packageName, R.layout.widget_tracker).apply {
             NidaNotifications.openAppIntent(context)?.let { setOnClickPendingIntent(R.id.widget_tracker_header, it) }
             val unlocked = context.getSystemService(UserManager::class.java)?.isUserUnlocked ?: true
-            val todayIso = PrayerEngine.today(settings).toString()
-            val marks = if (unlocked) {
+            val schedule = PrayerEngine.buildDaySchedule(settings)
+            val todayIso = schedule?.dateIso ?: PrayerEngine.today(settings).toString()
+            val saved = if (unlocked) {
                 runCatching { TrackerStore(context).getRange(todayIso, todayIso) }
-                    .getOrDefault(emptyList())
-                    .associate { it.prayerId to it.status }
+                    .getOrNull()
+                    ?.associate { it.prayerId to it.status }
             } else {
-                emptyMap()
+                null
+            }
+            val marks = PrayerId.obligatory.associateWith { prayer ->
+                saved?.let { TrackerStore.effectiveMark(it[prayer], TrackerStore.isExpired(todayIso, prayer, schedule)) }
             }
             val prayedCount = marks.values.count { it == PrayerMark.ON_TIME || it == PrayerMark.LATE }
             setTextViewText(R.id.widget_tracker_summary, "$prayedCount/5 prayed")

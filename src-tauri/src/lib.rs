@@ -142,6 +142,7 @@ pub fn run() {
             commands::get_tracker_range,
             commands::set_prayer_mark,
             commands::get_upcoming_occasions,
+            commands::resize_alert_window,
             commands::get_active_alert,
             commands::open_main_window,
             commands::hide_tray_window,
